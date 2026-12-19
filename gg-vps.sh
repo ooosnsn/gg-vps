@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.2.0"
+VERSION="1.2.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -27,6 +27,11 @@ if [ "$GGBOX_DIR" != "/etc/ggbox" ]; then YG_DIR="${GG_YG_DIR:-$GGBOX_DIR/yg}"
 else YG_DIR="${GG_YG_DIR:-/root/ggbox-yg}"; fi   # 甬哥上游脚本下载目录
 YG_URL="https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh"
 YG_SBOX_DIR="${GG_YG_SBOX_DIR:-/etc/s-box}"      # 甬哥配置目录（上游固定路径）
+LW_DIR="${GG_LW_DIR:-/etc/sing-box}"             # 老王配置目录（上游固定路径）
+YG_SHORTCUT="${GG_YG_SHORTCUT:-/usr/local/bin/yg}"   # 甬哥快捷命令（复制件，与老王互不覆盖）
+LW_SHORTCUT="${GG_LW_SHORTCUT:-/usr/local/bin/lw}"   # 老王快捷命令（复制件）
+# sb 入口候选：甬哥/老王都装 /usr/bin/sb 互相覆盖；老王真身在 /etc/sing-box/sb.sh（sb 是指向它的软链）
+SB_CANDIDATES="${GG_SB_PATHS:-/usr/bin/sb /usr/local/bin/sb $HOME/bin/sb $LW_DIR/sb.sh}"
 SERVICE="gg-singbox"
 CERT_CN="www.bing.com"                          # 自签证书域名（hy2/tuic/anytls 用）
 
@@ -997,7 +1002,43 @@ dd_menu() {
 }
 
 # ---------- 甬哥五合一精装桶（菜单壳集成上游 yonggekkk/sing-box-yg） ----------
-yg_installed() { [ -d "$YG_SBOX_DIR" ] || [ -x /usr/bin/sb ]; }
+yg_installed() { [ -d "$YG_SBOX_DIR" ] || [ -x "$YG_SHORTCUT" ]; }
+
+classify_sb() { # 读文件内容判归属：echo yg / lw / 空（判不出）
+  [ -f "$1" ] || return 0
+  if grep -q 'sing-box-yg\|/etc/s-box' "$1" 2>/dev/null; then echo yg
+  elif grep -q 'eooce\|/etc/sing-box' "$1" 2>/dev/null; then echo lw; fi
+}
+
+fix_shortcuts() { # 把 sb 入口按归属复制为 yg（甬哥）/ lw（老王），原 sb 保留
+  title "修复快捷命令（甬哥=yg，老王=lw）"
+  local f kind target name found=0
+  for f in $SB_CANDIDATES; do
+    [ -e "$f" ] || continue
+    kind=$(classify_sb "$f")
+    case "$kind" in
+      yg) target="$YG_SHORTCUT"; name="甬哥" ;;
+      lw) target="$LW_SHORTCUT"; name="老王" ;;
+      *) warn "判不出归属，未动：$f"; continue ;;
+    esac
+    found=1
+    if [ -e "$target" ] && cmp -s "$f" "$target" 2>/dev/null; then
+      ok "$name 快捷命令已是最新：$target（来源 $f）"; continue
+    fi
+    mkdir -p "$(dirname "$target")" 2>/dev/null
+    if cp -L "$f" "$target" 2>/dev/null && chmod 755 "$target"; then
+      ok "$name 快捷命令已就绪：输入 $(basename "$target") 进入${name}菜单（复制自 $f）"
+    else
+      err "复制失败：$f -> $target（需要 root？）"
+    fi
+  done
+  if [ "$found" -eq 0 ]; then
+    warn "没找到甬哥或老王的 sb 入口（未安装任何一套，或入口已被覆盖且真身不在）。"
+    msg "先装甬哥（本菜单选 1）或老王脚本，再回来选 6 修复。"
+    return 1
+  fi
+  msg "原 sb 入口保留兼容，但两家同名以最后安装的为准；以后请用 yg（甬哥）/ lw（老王）。"
+}
 
 yg_header() {
   title "甬哥五合一精装桶 sing-box-yg"
@@ -1005,8 +1046,9 @@ yg_header() {
   msg "独家：自签/acme 双证书切换、Argo 固定+临时双隧道共存、Psiphon 赛风分流，"
   msg "      本地 IP 订阅、Mihomo 与 sing-box 客户端配置生成。"
   msg "上游作者：甬哥kkk，项目：github.com/yonggekkk/sing-box-yg（GPL-3.0）"
-  msg "本菜单只是下载运行上游脚本，不嵌入其代码。装完快捷命令 sb，配置在 /etc/s-box。"
-  printf '%s⚠ 冲突提醒：甬哥快捷命令 sb 与老王脚本的 sb 同名，后装的会覆盖先装的快捷入口（节点本身不互相删除）。%s\n' "$C_Y" "$C_0"
+  msg "本菜单只是下载运行上游脚本，不嵌入其代码。配置在 /etc/s-box，快捷命令 yg。"
+  msg "快捷命令：甬哥=yg、老王=lw（复制件，互不覆盖）。两家原装入口都叫 sb，"
+  msg "后装的会覆盖先装的 sb（节点本身不互相删除）；装完选 6 修复即可，原 sb 保留兼容。"
   warn "与 gg 自带节点（/etc/ggbox）、老王（/etc/sing-box）可并存，但端口不能撞；"
   warn "甲骨文等云厂商控制台要放行它用的 TCP/UDP 端口（HY2/TUIC 是 UDP）。"
   msg "它与 gg 自带五协议功能重叠，独家价值在双证书切换、Argo 双隧道、Psiphon 分流、客户端配置。"
@@ -1017,7 +1059,7 @@ yg_install() { # 安装/更新：打印 URL 与命令 -> 确认 -> 下载校验 
   msg "将下载：$YG_URL"
   msg "保存到：$YG_DIR/sb.sh"
   msg "将运行：bash $YG_DIR/sb.sh（进入甬哥菜单后选 1 一键安装，或选 7 更新脚本）"
-  warn "安装会写入 /etc/s-box 并注册 sing-box 服务、快捷命令 sb（覆盖老王的 sb 入口）。"
+  warn "安装会写入 /etc/s-box 并注册 sing-box 服务；其 sb 入口会覆盖老王的 sb，装完自动修复为 yg/lw。"
   if ! confirm "确认下载并运行甬哥上游脚本？"; then
     msg "已取消，未下载、未运行任何脚本。"; return
   fi
@@ -1032,7 +1074,9 @@ yg_install() { # 安装/更新：打印 URL 与命令 -> 确认 -> 下载校验 
   head -1 "$YG_DIR/sb.sh" | grep -q 'sh' || { err "下载内容不像 shell 脚本，已中止"; rm -f "$YG_DIR/sb.sh"; return; }
   ok "下载完成，开始运行上游脚本（过程中按它的提示操作）..."
   bash "$YG_DIR/sb.sh"
-  msg "上游脚本已退出。以后输入 sb 或 gg yg 进入甬哥菜单。"
+  msg "上游脚本已退出。正在修复快捷命令（甬哥=yg，老王=lw）..."
+  fix_shortcuts || true
+  msg "以后输入 yg 进入甬哥菜单（老王用 lw），或 gg yg 回到本菜单。"
 }
 
 yg_run_sb() { # 进入甬哥主菜单（$1=给用户的选单提示，可空）
@@ -1041,18 +1085,21 @@ yg_run_sb() { # 进入甬哥主菜单（$1=给用户的选单提示，可空）
   fi
   need_root || return
   [ -n "${1:-}" ] && msg "$1"
-  if [ -x /usr/bin/sb ]; then bash /usr/bin/sb
-  elif has sb; then sb
-  else err "找不到 sb 快捷命令，请先选 1 安装/更新。"; fi
+  if [ -x "$YG_SHORTCUT" ]; then bash "$YG_SHORTCUT"
+  elif [ -x /usr/bin/sb ] && [ "$(classify_sb /usr/bin/sb)" = "yg" ]; then bash /usr/bin/sb
+  elif has sb && [ "$(classify_sb "$(command -v sb)")" = "yg" ]; then sb
+  else err "找不到甬哥入口（yg/sb），请先选 1 安装/更新，或选 6 修复快捷命令。"; fi
 }
 
 yg_status() { # 只读状态检查
   title "甬哥五合一状态"
   if [ -d "$YG_SBOX_DIR" ]; then ok "配置目录存在：$YG_SBOX_DIR"
   else warn "配置目录不存在：$YG_SBOX_DIR（未安装）"; fi
-  if [ -x /usr/bin/sb ]; then ok "快捷命令存在：/usr/bin/sb"
-  elif has sb; then ok "快捷命令存在：$(command -v sb)"
-  else warn "快捷命令 sb 不存在（未安装，或已被其他脚本覆盖）"; fi
+  if [ -x "$YG_SHORTCUT" ]; then ok "甬哥快捷命令存在：$YG_SHORTCUT（输入 yg）"
+  else warn "甬哥快捷命令 yg 不存在（未安装，或还没修复：选 6）"; fi
+  if [ -x "$LW_SHORTCUT" ]; then ok "老王快捷命令存在：$LW_SHORTCUT（输入 lw）"
+  else msg "老王快捷命令 lw 不存在（没装老王，或还没修复：选 6）"; fi
+  if [ -e /usr/bin/sb ]; then msg "原 sb 入口：/usr/bin/sb（归属：$(classify_sb /usr/bin/sb)，保留兼容）"; fi
   if [ -x "$YG_SBOX_DIR/sing-box" ]; then
     msg "内核版本：$("$YG_SBOX_DIR/sing-box" version 2>/dev/null | awk '/version/{print $NF}' | head -1)"
   fi
@@ -1070,7 +1117,7 @@ yg_uninstall() { # 警告后进甬哥菜单卸载，不自己删 /etc/s-box
   if ! yg_installed; then
     warn "还没安装甬哥五合一，无需卸载。"; return
   fi
-  printf '%s⚠ 卸载会删除甬哥全部节点配置（/etc/s-box）、sing-box/argo 服务与 sb 快捷命令，不可恢复！%s\n' "$C_R" "$C_0"
+  printf '%s⚠ 卸载会删除甬哥全部节点配置（/etc/s-box）、sing-box/argo 服务与 sb 入口，不可恢复！（yg 复制件需手动删：rm -f /usr/local/bin/yg）%s\n' "$C_R" "$C_0"
   msg "建议先备份：tar czf /root/s-box-backup-\$(date +%Y%m%d%H%M%S).tar.gz /etc/s-box"
   if ! confirm "确认要卸载甬哥五合一？"; then msg "已取消，未做任何修改。"; return; fi
   yg_run_sb "进入甬哥主菜单后选 2「删除卸载 Sing-box」完成卸载。"
@@ -1085,6 +1132,7 @@ yg_menu() {
     msg "3. 查看节点/订阅"
     msg "4. 服务状态"
     msg "5. 卸载甬哥五合一"
+    msg "6. 修复快捷命令（甬哥=yg，老王=lw）"
     msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
@@ -1093,6 +1141,7 @@ yg_menu() {
       3) yg_run_sb "进入甬哥主菜单后选 9「刷新并查看节点」看节点/订阅/客户端配置。" ;;
       4) yg_status ;;
       5) yg_uninstall ;;
+      6) fix_shortcuts ;;
       0) return ;;
       *) warn "无效选择" ;;
     esac
