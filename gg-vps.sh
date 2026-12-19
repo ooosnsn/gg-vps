@@ -1,0 +1,848 @@
+#!/usr/bin/env bash
+# gg-vps.sh —— gg 自己的 VPS 一键脚本：系统调教 + sing-box 节点搭建
+# 功能灵感来源：科技lion kejilion/sh（Apache-2.0，VPS 管理工具箱思路）、
+#               老王 eooce/Sing-box（MIT，sing-box 多协议节点思路）。
+# 本脚本为原创实现，未复制上述项目代码，不使用其名称/logo 作为品牌。
+# 无任何统计上报/遥测。破坏性操作均二次确认，改系统文件前自动备份。
+# 用法：gg（菜单）| gg info | gg nodes | gg restart | gg help
+set -u
+
+VERSION="1.0.0"
+GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
+GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
+CONF="$GGBOX_DIR/config.json"
+STATE="$GGBOX_DIR/state.env"
+LINKS="$GGBOX_DIR/links.txt"
+SUBFILE="$GGBOX_DIR/sub.txt"
+CERT_DIR="$GGBOX_DIR/cert"
+BACKUP_DIR="${GG_BACKUP_DIR:-/root/ggbox-backups}"
+SERVICE="gg-singbox"
+CERT_CN="www.bing.com"                          # 自签证书域名（hy2/tuic/anytls 用）
+
+# ---------- 基础工具 ----------
+if [ -t 1 ]; then
+  C_R=$'\033[31m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_B=$'\033[36m'; C_0=$'\033[0m'
+else
+  C_R=""; C_G=""; C_Y=""; C_B=""; C_0=""
+fi
+msg()  { printf '%s\n' "$*"; }
+ok()   { printf '%s✔ %s%s\n' "$C_G" "$*" "$C_0"; }
+warn() { printf '%s⚠ %s%s\n' "$C_Y" "$*" "$C_0"; }
+err()  { printf '%s✘ %s%s\n' "$C_R" "$*" "$C_0" >&2; }
+title(){ printf '\n%s===== %s =====%s\n' "$C_B" "$*" "$C_0"; }
+pause(){ read -r -p "按回车继续..." _ || true; }
+
+confirm() { # confirm "提示" —— 默认否
+  local ans
+  read -r -p "$1 [y/N] " ans || return 1
+  case "$ans" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then err "此功能需要 root，请用 sudo 或 root 运行。"; return 1; fi
+}
+has() { command -v "$1" >/dev/null 2>&1; }
+
+pkg_mgr() {
+  if has apt-get; then echo apt
+  elif has dnf; then echo dnf
+  elif has yum; then echo yum
+  elif has apk; then echo apk
+  else echo none; fi
+}
+pkg_install() { # pkg_install 包名...
+  case "$(pkg_mgr)" in
+    apt) DEBIAN_FRONTEND=noninteractive apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+    dnf) dnf install -y "$@" ;;
+    yum) yum install -y "$@" ;;
+    apk) apk add --no-cache "$@" ;;
+    *) err "未识别的包管理器，请手动安装：$*"; return 1 ;;
+  esac
+}
+backup_file() { # 改系统文件前备份：原文件.时间戳.bak
+  [ -f "$1" ] && cp -a "$1" "$1.$(date +%Y%m%d%H%M%S).bak" && msg "已备份 $1"
+}
+rand_str() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-16}"; }
+rand_port() {
+  local p
+  while :; do
+    p=$((RANDOM % 50000 + 10000))
+    if has ss && ss -tuln 2>/dev/null | grep -q ":$p "; then continue; fi
+    echo "$p"; return
+  done
+}
+valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+ask_port() { # ask_port 名称 默认值 -> 输出端口
+  local name="$1" def="$2" p
+  read -r -p "$name 端口（回车随机 $def）: " p || p=""
+  p="${p:-$def}"
+  if valid_port "$p"; then echo "$p"; else warn "端口不合法，使用随机端口" >&2; rand_port; fi
+}
+public_ip() { # public_ip 4|6
+  if [ "$1" = 6 ]; then
+    curl -s6 --max-time 4 https://api6.ipify.org 2>/dev/null || echo "未知"
+  else
+    curl -s4 --max-time 4 https://api.ipify.org 2>/dev/null || curl -s4 --max-time 4 https://ifconfig.me 2>/dev/null || echo "未知"
+  fi
+}
+svc_active() { has systemctl && systemctl is-active --quiet "$1" 2>/dev/null; }
+
+# ---------- 1. 系统概览 ----------
+sys_info() {
+  title "系统概览"
+  local os="未知" kern cpu cores mem disk load upt
+  [ -r /etc/os-release ] && os=$(. /etc/os-release; echo "${PRETTY_NAME:-$NAME}")
+  kern=$(uname -r)
+  cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //')
+  cores=$(nproc 2>/dev/null || echo "?")
+  mem=$(free -h 2>/dev/null | awk '/^Mem:/{print $3" / "$2}')
+  disk=$(df -h / 2>/dev/null | awk 'NR==2{print $3" / "$2" ("$5")"}')
+  load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)
+  upt=$(uptime -p 2>/dev/null || uptime)
+  msg "系统版本 : $os"
+  msg "内核     : $kern ($(uname -m))"
+  msg "CPU      : ${cpu:-未知} × $cores 核"
+  msg "内存     : ${mem:-未知}"
+  msg "磁盘 /   : ${disk:-未知}"
+  msg "负载     : $load"
+  msg "运行时间 : $upt"
+  msg "公网 IPv4: $(public_ip 4)"
+  msg "公网 IPv6: $(public_ip 6)"
+  msg "BBR 状态 : 拥塞控制=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 未知) 队列=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo 未知)"
+  if has docker; then msg "Docker   : 已安装 $(docker --version 2>/dev/null | awk '{print $3}' | tr -d ,)"; else msg "Docker   : 未安装"; fi
+  if svc_active "$SERVICE"; then msg "sing-box : 运行中（$SERVICE）"
+  elif [ -f "$CONF" ]; then msg "sing-box : 已搭建但未运行"
+  else msg "sing-box : 未搭建"; fi
+  title "已监听端口（前 30）"
+  if has ss; then ss -tulnp 2>/dev/null | head -31 || ss -tuln | head -31
+  elif has netstat; then netstat -tuln | head -31
+  else warn "无 ss/netstat，跳过"; fi
+}
+
+# ---------- 2. 系统调教 ----------
+tune_update() {
+  need_root || return
+  confirm "执行系统更新？" || return
+  case "$(pkg_mgr)" in
+    apt) apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y ;;
+    dnf) dnf upgrade -y ;; yum) yum update -y ;; apk) apk update && apk upgrade ;;
+    *) err "未识别的包管理器" ;;
+  esac
+}
+tune_clean() {
+  need_root || return
+  confirm "清理无用软件包与缓存？" || return
+  case "$(pkg_mgr)" in
+    apt) apt-get autoremove -y; apt-get clean ;;
+    dnf) dnf autoremove -y; dnf clean all ;;
+    yum) yum autoremove -y; yum clean all ;;
+    apk) apk cache clean ;;
+  esac
+  has journalctl && journalctl --vacuum-time=7d
+  ok "清理完成"; df -h /
+}
+tune_bbr() {
+  msg "当前：拥塞控制=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) 队列=$(sysctl -n net.core.default_qdisc 2>/dev/null)"
+  lsmod 2>/dev/null | grep -q tcp_bbr && msg "tcp_bbr 模块：已加载" || msg "tcp_bbr 模块：未加载"
+  need_root || return
+  confirm "开启 BBR（写入 /etc/sysctl.d/99-gg-bbr.conf）？" || return
+  backup_file /etc/sysctl.d/99-gg-bbr.conf
+  cat >/etc/sysctl.d/99-gg-bbr.conf <<'EOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+  sysctl --system >/dev/null 2>&1
+  ok "BBR 已开启：$(sysctl -n net.ipv4.tcp_congestion_control)"
+}
+tune_swap() {
+  free -h | grep -i swap
+  need_root || return
+  local size
+  read -r -p "虚拟内存大小 GB（回车=2，0=删除 swapfile）: " size || size=""
+  size="${size:-2}"
+  case "$size" in ''|*[!0-9]*) err "请输入数字"; return ;; esac
+  if [ "$size" -eq 0 ]; then
+    confirm "删除 /swapfile？" || return
+    swapoff /swapfile 2>/dev/null; rm -f /swapfile
+    backup_file /etc/fstab; sed -i '\|/swapfile|d' /etc/fstab
+    ok "已删除"; return
+  fi
+  confirm "创建 ${size}G swapfile？" || return
+  swapoff /swapfile 2>/dev/null
+  if has fallocate; then fallocate -l "${size}G" /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=$((size*1024)) status=none
+  else dd if=/dev/zero of=/swapfile bs=1M count=$((size*1024)) status=none; fi
+  chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '/swapfile' /etc/fstab || { backup_file /etc/fstab; echo '/swapfile none swap sw 0 0' >>/etc/fstab; }
+  ok "swap 已启用"; free -h | grep -i swap
+}
+tune_timezone() {
+  msg "当前时区：$(timedatectl 2>/dev/null | awk -F': ' '/Time zone/{print $2}' || date +%Z)"
+  need_root || return
+  confirm "设置时区为 Asia/Shanghai？" || return
+  if has timedatectl; then timedatectl set-timezone Asia/Shanghai
+  else ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime; fi
+  ok "当前时间：$(date '+%F %T %Z')"
+}
+tune_dns() {
+  msg "当前 /etc/resolv.conf："; cat /etc/resolv.conf 2>/dev/null
+  need_root || return
+  confirm "DNS 改为 8.8.8.8 + 1.1.1.1（自动备份）？" || return
+  backup_file /etc/resolv.conf
+  if [ -L /etc/resolv.conf ]; then warn "resolv.conf 是软链（systemd-resolved），改为写 resolved 配置"
+    mkdir -p /etc/systemd/resolved.conf.d
+    printf '[Resolve]\nDNS=8.8.8.8 1.1.1.1\n' >/etc/systemd/resolved.conf.d/gg-dns.conf
+    systemctl restart systemd-resolved 2>/dev/null
+  else
+    printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' >/etc/resolv.conf
+  fi
+  ok "DNS 已更新"
+}
+tune_ssh_port() {
+  need_root || return
+  local cur new
+  cur=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | head -1); cur="${cur:-22}"
+  msg "当前 SSH 端口：$cur"
+  read -r -p "新 SSH 端口: " new || return
+  valid_port "$new" || { err "端口不合法"; return; }
+  warn "改 SSH 端口有锁死风险：先确认云厂商安全列表已放行 TCP $new，且不要关当前会话！"
+  confirm "确认把 SSH 端口改成 $new？" || return
+  backup_file /etc/ssh/sshd_config
+  if grep -qE '^#?Port ' /etc/ssh/sshd_config; then
+    sed -i -E "s/^#?Port .*/Port $new/" /etc/ssh/sshd_config
+  else echo "Port $new" >>/etc/ssh/sshd_config; fi
+  # Ubuntu socket activation 兼容
+  if systemctl list-unit-files ssh.socket >/dev/null 2>&1; then
+    mkdir -p /etc/systemd/system/ssh.socket.d
+    printf '[Socket]\nListenStream=\nListenStream=%s\n' "$new" >/etc/systemd/system/ssh.socket.d/gg-port.conf
+    systemctl daemon-reload
+  fi
+  if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow "$new/tcp" >/dev/null; fi
+  systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || service ssh restart
+  ok "SSH 端口已改为 $new。先用新端口开一个新会话验证成功，再关旧会话！"
+}
+tune_fail2ban() {
+  need_root || return
+  confirm "安装并启用 fail2ban（SSH 防爆破）？" || return
+  pkg_install fail2ban || return
+  mkdir -p /etc/fail2ban/jail.d
+  cat >/etc/fail2ban/jail.d/gg-sshd.local <<'EOF'
+[sshd]
+enabled = true
+maxretry = 5
+bantime = 1h
+EOF
+  systemctl enable --now fail2ban 2>/dev/null || service fail2ban start
+  ok "fail2ban 状态：$(systemctl is-active fail2ban 2>/dev/null || echo 已启动)"
+}
+fw_menu() {
+  title "防火墙"
+  if has ufw; then ufw status numbered 2>/dev/null || ufw status
+  elif has iptables; then iptables -L INPUT -n --line-numbers | head -30
+  else warn "未安装 ufw/iptables"; fi
+  msg "1. 开放端口  2. 关闭端口  3. 启用 ufw  0. 返回"
+  local c p proto
+  read -r -p "选择: " c || return
+  case "$c" in
+    1|2)
+      need_root || return
+      read -r -p "端口: " p; valid_port "$p" || { err "端口不合法"; return; }
+      read -r -p "协议 tcp/udp/both（回车 both）: " proto; proto="${proto:-both}"
+      if has ufw; then
+        if [ "$c" = 1 ]; then [ "$proto" = both ] && ufw allow "$p" || ufw allow "$p/$proto"
+        else [ "$proto" = both ] && ufw delete allow "$p" || ufw delete allow "$p/$proto"; fi
+      elif has iptables; then
+        local act="-A"; [ "$c" = 2 ] && act="-D"
+        [ "$proto" != udp ] && iptables $act INPUT -p tcp --dport "$p" -j ACCEPT
+        [ "$proto" != tcp ] && iptables $act INPUT -p udp --dport "$p" -j ACCEPT
+        warn "iptables 规则重启后可能失效，请自行持久化"
+      fi
+      ok "完成" ;;
+    3) need_root || return
+       has ufw || pkg_install ufw || return
+       warn "启用 ufw 前请确保已放行 SSH 端口！"
+       confirm "启用 ufw？" && ufw --force enable ;;
+  esac
+}
+tune_tools() {
+  need_root || return
+  confirm "安装常用工具（curl wget git vim htop unzip jq socat）？" || return
+  pkg_install curl wget git vim htop unzip jq socat
+}
+tune_sysctl() {
+  need_root || return
+  confirm "写入内核网络优化参数（/etc/sysctl.d/99-gg-net.conf，自动备份）？" || return
+  backup_file /etc/sysctl.d/99-gg-net.conf
+  cat >/etc/sysctl.d/99-gg-net.conf <<'EOF'
+net.core.somaxconn=8192
+net.ipv4.tcp_max_syn_backlog=8192
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_fin_timeout=30
+net.ipv4.tcp_keepalive_time=600
+net.ipv4.ip_local_port_range=1024 65535
+fs.file-max=1048576
+EOF
+  sysctl --system >/dev/null 2>&1
+  ok "已应用"
+}
+tune_hostname() {
+  msg "当前主机名：$(hostname)"
+  need_root || return
+  local h; read -r -p "新主机名: " h || return
+  [ -n "$h" ] || return
+  confirm "改主机名为 $h？" || return
+  if has hostnamectl; then hostnamectl set-hostname "$h"; else echo "$h" >/etc/hostname; hostname "$h"; fi
+  ok "已修改（重新登录后提示符生效）"
+}
+tune_reboot() {
+  need_root || return
+  warn "即将重启服务器！"
+  confirm "确认重启？" || return
+  confirm "再确认一次，真的重启？" || return
+  reboot
+}
+tune_menu() {
+  while :; do
+    title "系统调教"
+    msg "1. 系统更新        2. 垃圾清理      3. BBR 开启/检查"
+    msg "4. 虚拟内存 swap   5. 时区上海      6. DNS 优化"
+    msg "7. SSH 端口修改    8. fail2ban      9. 防火墙端口"
+    msg "10. 常用工具       11. 内核参数优化 12. 改主机名"
+    msg "13. 重启服务器     0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) tune_update;; 2) tune_clean;; 3) tune_bbr;; 4) tune_swap;;
+      5) tune_timezone;; 6) tune_dns;; 7) tune_ssh_port;; 8) tune_fail2ban;;
+      9) fw_menu;; 10) tune_tools;; 11) tune_sysctl;; 12) tune_hostname;;
+      13) tune_reboot;; 0) return;; *) warn "无效选择";;
+    esac
+    pause
+  done
+}
+
+# ---------- 3. Docker 管理 ----------
+docker_install() {
+  need_root || return
+  has docker && { ok "Docker 已安装"; docker --version; return; }
+  confirm "安装 Docker（官方脚本 get.docker.com）？" || return
+  curl -fsSL https://get.docker.com | sh || { err "安装失败，尝试包管理器"; pkg_install docker.io || pkg_install docker; }
+  systemctl enable --now docker 2>/dev/null
+  ok "Docker：$(docker --version 2>/dev/null)"
+}
+docker_pick() { # 输出容器名
+  docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' | nl -w2 -s'. '
+  local n name
+  read -r -p "输入序号或容器名: " n || return 1
+  case "$n" in ''|*[!0-9]*) name="$n" ;;
+    *) name=$(docker ps -a --format '{{.Names}}' | sed -n "${n}p") ;; esac
+  [ -n "$name" ] || return 1
+  echo "$name"
+}
+docker_menu() {
+  while :; do
+    title "Docker 管理"
+    has docker && docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | head -20 || msg "Docker 未安装"
+    msg "1. 安装 Docker  2. 容器列表  3. 启动  4. 停止  5. 重启"
+    msg "6. 查看日志     7. 镜像列表  8. 清理无用镜像  0. 返回"
+    local c name; read -r -p "选择: " c || return
+    case "$c" in
+      1) docker_install ;;
+      2) has docker && docker ps -a ;;
+      3|4|5|6)
+        has docker || { warn "先安装 Docker"; pause; continue; }
+        name=$(docker_pick) || { pause; continue; }
+        case "$c" in
+          3) docker start "$name" ;; 4) docker stop "$name" ;;
+          5) docker restart "$name" ;; 6) docker logs --tail 100 -f "$name" ;;
+        esac ;;
+      7) has docker && docker images ;;
+      8) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
+      0) return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
+# ---------- 4. 网络测试 ----------
+net_menu() {
+  while :; do
+    title "网络测试"
+    msg "1. ping 常用目标  2. 下载测速  3. IP 信息  4. 端口监听  5. 回程路由  0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) for h in 8.8.8.8 1.1.1.1 www.google.com; do
+           msg "--- ping $h"; ping -c 4 -W 2 "$h" 2>/dev/null | tail -2 || warn "$h 不通"; done ;;
+      2) msg "下载测速（Cloudflare 100MB，测速即停）..."
+         curl -o /dev/null -s --max-time 20 -w '平均速度: %{speed_download} B/s  用时: %{time_total}s\n' \
+           'https://speed.cloudflare.com/__down?bytes=100000000' || warn "测速失败" ;;
+      3) msg "IPv4: $(public_ip 4)"; msg "IPv6: $(public_ip 6)"
+         curl -s --max-time 5 https://ipinfo.io/json 2>/dev/null | head -20 ;;
+      4) has ss && ss -tulnp 2>/dev/null | head -40 || ss -tuln | head -40 ;;
+      5) local t; read -r -p "目标 IP/域名（回车 8.8.8.8）: " t; t="${t:-8.8.8.8}"
+         if has mtr; then mtr -rwc 5 "$t"
+         elif has traceroute; then traceroute -w 2 -q 1 "$t"
+         elif has tracepath; then tracepath "$t"
+         else warn "无 mtr/traceroute/tracepath，请先装常用工具"; fi ;;
+      0) return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
+# ---------- 5/6. 节点（sing-box） ----------
+# state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
+load_state() { [ -f "$STATE" ] && . "$STATE"; }
+save_state() {
+  mkdir -p "$GGBOX_DIR"
+  {
+    for v in UUID PASSWORD PORT_REALITY PORT_HY2 PORT_TUIC PORT_VMESS PORT_ANYTLS \
+             PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI WS_PATH \
+             SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
+             ARGO_DOMAIN SUB_PORT SUB_TOKEN; do
+      printf '%s=%q\n' "$v" "${!v:-}"
+    done
+  } >"$STATE"
+  chmod 600 "$STATE"
+}
+init_state() { # 首次生成参数（已有则保留）
+  load_state
+  UUID="${UUID:-$("$GGBOX_BIN" generate uuid 2>/dev/null || cat /proc/sys/kernel/random/uuid)}"
+  PASSWORD="${PASSWORD:-$(rand_str 16)}"
+  PORT_REALITY="${PORT_REALITY:-$(rand_port)}"
+  PORT_HY2="${PORT_HY2:-$(rand_port)}"
+  PORT_TUIC="${PORT_TUIC:-$(rand_port)}"
+  PORT_VMESS="${PORT_VMESS:-$(rand_port)}"
+  PORT_ANYTLS="${PORT_ANYTLS:-$(rand_port)}"
+  PORT_SS="${PORT_SS:-$(rand_port)}"
+  PORT_SOCKS="${PORT_SOCKS:-$(rand_port)}"
+  SNI="${SNI:-www.microsoft.com}"
+  SHORT_ID="${SHORT_ID:-$(openssl rand -hex 8 2>/dev/null || rand_str 16)}"
+  WS_PATH="${WS_PATH:-/$(rand_str 8)}"
+  SS_PASSWORD="${SS_PASSWORD:-$(openssl rand -base64 16 2>/dev/null)}"
+  SOCKS_USER="${SOCKS_USER:-gg$(rand_str 4)}"
+  SOCKS_PASS="${SOCKS_PASS:-$(rand_str 12)}"
+  ENABLE_ANYTLS="${ENABLE_ANYTLS:-0}"; ENABLE_SS="${ENABLE_SS:-0}"; ENABLE_SOCKS="${ENABLE_SOCKS:-0}"
+  if [ -z "${REALITY_PRIV:-}" ]; then
+    local kp
+    kp=$("$GGBOX_BIN" generate reality-keypair) || { err "生成 Reality 密钥失败"; return 1; }
+    REALITY_PRIV=$(echo "$kp" | awk '/PrivateKey/{print $2}')
+    REALITY_PUB=$(echo "$kp" | awk '/PublicKey/{print $2}')
+  fi
+  save_state
+}
+ensure_singbox() { # 从官方 GitHub Release 下载内核到 $GGBOX_BIN
+  [ -x "$GGBOX_BIN" ] && return 0
+  need_root || return 1
+  local arch tag url tmp
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;;
+    *) err "不支持的架构 $(uname -m)"; return 1 ;;
+  esac
+  tag=$(curl -s --max-time 10 https://api.github.com/repos/SagerNet/sing-box/releases/latest \
+        | grep -m1 '"tag_name"' | cut -d'"' -f4)
+  [ -n "$tag" ] || { err "获取 sing-box 最新版失败（网络？）"; return 1; }
+  url="https://github.com/SagerNet/sing-box/releases/download/$tag/sing-box-${tag#v}-linux-$arch.tar.gz"
+  msg "下载 sing-box $tag ($arch)..."
+  tmp=$(mktemp -d)
+  curl -fsSL --max-time 120 -o "$tmp/sb.tar.gz" "$url" || { err "下载失败"; rm -rf "$tmp"; return 1; }
+  tar -xzf "$tmp/sb.tar.gz" -C "$tmp" || { err "解压失败"; rm -rf "$tmp"; return 1; }
+  mkdir -p "$(dirname "$GGBOX_BIN")"
+  install -m 755 "$tmp"/sing-box-*/sing-box "$GGBOX_BIN" || { err "安装内核失败"; rm -rf "$tmp"; return 1; }
+  rm -rf "$tmp"
+  ok "sing-box 已安装：$("$GGBOX_BIN" version | head -1)"
+}
+gen_cert() { # hy2/tuic/anytls 自签证书
+  mkdir -p "$CERT_DIR"
+  [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ] && return 0
+  has openssl || pkg_install openssl || return 1
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" \
+    -subj "/CN=$CERT_CN" -addext "subjectAltName=DNS:$CERT_CN" >/dev/null 2>&1 \
+    || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" -subj "/CN=$CERT_CN" >/dev/null 2>&1
+  chmod 600 "$CERT_DIR/key.pem"
+}
+write_config() { # 按 state 生成 config.json（DNS/路由带 gg 实测修复设置）
+  load_state
+  local extra=""
+  [ "$ENABLE_ANYTLS" = 1 ] && extra="$extra,
+    {\"type\":\"anytls\",\"tag\":\"anytls-in\",\"listen\":\"::\",\"listen_port\":$PORT_ANYTLS,
+     \"users\":[{\"name\":\"gg\",\"password\":\"$PASSWORD\"}],
+     \"tls\":{\"enabled\":true,\"certificate_path\":\"$CERT_DIR/cert.pem\",\"key_path\":\"$CERT_DIR/key.pem\"}}"
+  [ "$ENABLE_SS" = 1 ] && extra="$extra,
+    {\"type\":\"shadowsocks\",\"tag\":\"ss-in\",\"listen\":\"::\",\"listen_port\":$PORT_SS,
+     \"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"$SS_PASSWORD\"}"
+  [ "$ENABLE_SOCKS" = 1 ] && extra="$extra,
+    {\"type\":\"socks\",\"tag\":\"socks-in\",\"listen\":\"::\",\"listen_port\":$PORT_SOCKS,
+     \"users\":[{\"username\":\"$SOCKS_USER\",\"password\":\"$SOCKS_PASS\"}]}"
+  mkdir -p "$GGBOX_DIR"
+  cat >"$CONF" <<EOF
+{
+  "log": {"level": "info", "timestamp": true},
+  "dns": {
+    "servers": [{"type": "udp", "tag": "google", "server": "8.8.8.8"}],
+    "strategy": "ipv4_only",
+    "final": "google"
+  },
+  "inbounds": [
+    {"type": "vless", "tag": "reality-in", "listen": "::", "listen_port": $PORT_REALITY,
+     "users": [{"name": "gg", "uuid": "$UUID", "flow": "xtls-rprx-vision"}],
+     "tls": {"enabled": true, "server_name": "$SNI",
+       "reality": {"enabled": true,
+         "handshake": {"server": "$SNI", "server_port": 443},
+         "private_key": "$REALITY_PRIV", "short_id": ["$SHORT_ID"]}}},
+    {"type": "hysteria2", "tag": "hy2-in", "listen": "::", "listen_port": $PORT_HY2,
+     "users": [{"name": "gg", "password": "$PASSWORD"}],
+     "tls": {"enabled": true, "alpn": ["h3"],
+       "certificate_path": "$CERT_DIR/cert.pem", "key_path": "$CERT_DIR/key.pem"}},
+    {"type": "tuic", "tag": "tuic-in", "listen": "::", "listen_port": $PORT_TUIC,
+     "users": [{"name": "gg", "uuid": "$UUID", "password": "$PASSWORD"}],
+     "congestion_control": "bbr",
+     "tls": {"enabled": true, "alpn": ["h3"],
+       "certificate_path": "$CERT_DIR/cert.pem", "key_path": "$CERT_DIR/key.pem"}},
+    {"type": "vmess", "tag": "vmess-in", "listen": "::", "listen_port": $PORT_VMESS,
+     "users": [{"name": "gg", "uuid": "$UUID", "alterId": 0}],
+     "transport": {"type": "ws", "path": "$WS_PATH"}}$extra
+  ],
+  "outbounds": [{"type": "direct", "tag": "direct"}],
+  "route": {
+    "rules": [
+      {"action": "sniff"},
+      {"action": "resolve", "strategy": "ipv4_only"}
+    ],
+    "auto_detect_interface": true,
+    "final": "direct"
+  }
+}
+EOF
+  chmod 600 "$CONF"
+}
+node_ip() { # 链接里用的服务器地址（优先 v4）
+  local ip; ip=$(public_ip 4)
+  [ "$ip" = "未知" ] && ip=$(public_ip 6)
+  echo "$ip"
+}
+write_links() { # 生成全部节点链接 + base64 订阅
+  load_state
+  local ip host vmess_json
+  ip=$(node_ip); host="$ip"
+  case "$ip" in *:*) host="[$ip]" ;; esac   # IPv6 加括号
+  {
+    echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#gg-Reality"
+    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1#gg-Hysteria2"
+    echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC"
+    if [ -n "${ARGO_DOMAIN:-}" ]; then
+      vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
+    else
+      vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-WS\",\"add\":\"$ip\",\"port\":\"$PORT_VMESS\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"\",\"path\":\"$WS_PATH\",\"tls\":\"\",\"sni\":\"\"}"
+    fi
+    echo "vmess://$(printf '%s' "$vmess_json" | base64 -w0)"
+    [ "$ENABLE_ANYTLS" = 1 ] && \
+      echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#gg-AnyTLS"
+    [ "$ENABLE_SS" = 1 ] && \
+      echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#gg-SS2022"
+    [ "$ENABLE_SOCKS" = 1 ] && \
+      echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#gg-Socks5"
+  } >"$LINKS"
+  base64 -w0 "$LINKS" >"$SUBFILE"; echo >>"$SUBFILE"
+  chmod 600 "$LINKS" "$SUBFILE"
+}
+show_links() {
+  [ -f "$LINKS" ] || { warn "尚未搭建节点"; return; }
+  title "节点链接"; cat "$LINKS"
+  title "base64 订阅内容"; cat "$SUBFILE"
+  msg "文件位置：$LINKS / $SUBFILE"
+}
+install_service() {
+  has systemctl || { warn "无 systemd，手动运行：$GGBOX_BIN run -c $CONF"; return; }
+  cat >/etc/systemd/system/$SERVICE.service <<EOF
+[Unit]
+Description=gg sing-box
+After=network.target
+[Service]
+ExecStart=$GGBOX_BIN run -c $CONF -D $GGBOX_DIR
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "$SERVICE" >/dev/null 2>&1
+  systemctl restart "$SERVICE"
+  sleep 1
+  svc_active "$SERVICE" && ok "节点服务运行中" || { err "服务启动失败，看日志：journalctl -u $SERVICE -n 50"; }
+}
+open_fw_ports() { # ufw 活跃时放行节点端口
+  load_state
+  if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then
+    ufw allow "$PORT_REALITY/tcp" >/dev/null; ufw allow "$PORT_VMESS/tcp" >/dev/null
+    ufw allow "$PORT_HY2/udp" >/dev/null; ufw allow "$PORT_TUIC/udp" >/dev/null
+    [ "$ENABLE_ANYTLS" = 1 ] && ufw allow "$PORT_ANYTLS/tcp" >/dev/null
+    [ "$ENABLE_SS" = 1 ] && { ufw allow "$PORT_SS/tcp" >/dev/null; ufw allow "$PORT_SS/udp" >/dev/null; }
+    [ "$ENABLE_SOCKS" = 1 ] && ufw allow "$PORT_SOCKS/tcp" >/dev/null
+    ok "ufw 已放行节点端口"
+  fi
+}
+oracle_warn() {
+  load_state
+  warn "重要：甲骨文等云厂商还要在控制台「安全列表/防火墙」放行以下端口，否则不通："
+  msg "  TCP: $PORT_REALITY(Reality) $PORT_VMESS(VMess)$([ "$ENABLE_ANYTLS" = 1 ] && echo " $PORT_ANYTLS(AnyTLS)")$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")$([ "$ENABLE_SOCKS" = 1 ] && echo " $PORT_SOCKS(Socks5)")"
+  msg "  UDP: $PORT_HY2(Hysteria2) $PORT_TUIC(TUIC)$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")"
+  msg "  TUIC/HY2 是 UDP，只放 TCP 的话这两个协议用不了。"
+}
+apply_nodes() { # 重新生成配置+链接并重启服务
+  gen_cert && write_config && write_links
+  "$GGBOX_BIN" check -c "$CONF" || { err "配置校验失败，未重启"; return 1; }
+  open_fw_ports
+  install_service
+}
+build_nodes() {
+  need_root || return
+  title "一键搭建节点（VLESS-Reality / Hysteria2 / TUIC / VMess-WS）"
+  ensure_singbox || return
+  init_state || return
+  load_state
+  PORT_REALITY=$(ask_port "Reality(TCP)" "$PORT_REALITY")
+  PORT_HY2=$(ask_port "Hysteria2(UDP)" "$PORT_HY2")
+  PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC")
+  PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS")
+  msg "Reality SNI 当前：$SNI（Jetpac 免流可在节点管理里切）"
+  confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
+  confirm "可选加 SS2022？" && ENABLE_SS=1
+  confirm "可选加 Socks5？" && ENABLE_SOCKS=1
+  save_state
+  apply_nodes || return
+  show_links
+  oracle_warn
+}
+
+node_status() {
+  if svc_active "$SERVICE"; then ok "节点服务运行中"; else warn "节点服务未运行"; fi
+  [ -x "$GGBOX_BIN" ] && msg "内核：$("$GGBOX_BIN" version 2>/dev/null | head -1)"
+  load_state
+  [ -n "${PORT_REALITY:-}" ] && msg "端口 Reality:$PORT_REALITY/tcp HY2:$PORT_HY2/udp TUIC:$PORT_TUIC/udp VMess:$PORT_VMESS/tcp SNI:$SNI"
+  has ss && ss -tulnp 2>/dev/null | grep -E 'sing-box|ggbox' | head -10
+}
+change_port() {
+  need_root || return; load_state
+  msg "1. Reality  2. Hysteria2  3. TUIC  4. VMess  5. AnyTLS  6. SS2022  7. Socks5"
+  local c p; read -r -p "改哪个: " c || return
+  read -r -p "新端口: " p; valid_port "$p" || { err "端口不合法"; return; }
+  case "$c" in
+    1) PORT_REALITY=$p;; 2) PORT_HY2=$p;; 3) PORT_TUIC=$p;; 4) PORT_VMESS=$p;;
+    5) PORT_ANYTLS=$p;; 6) PORT_SS=$p;; 7) PORT_SOCKS=$p;; *) return;;
+  esac
+  save_state; apply_nodes && { show_links; oracle_warn; }
+}
+toggle_extra() { # toggle_extra anytls|ss|socks
+  need_root || return; load_state
+  case "$1" in
+    anytls) [ "$ENABLE_ANYTLS" = 1 ] && ENABLE_ANYTLS=0 || ENABLE_ANYTLS=1 ;;
+    ss)     [ "$ENABLE_SS" = 1 ] && ENABLE_SS=0 || ENABLE_SS=1 ;;
+    socks)  [ "$ENABLE_SOCKS" = 1 ] && ENABLE_SOCKS=0 || ENABLE_SOCKS=1 ;;
+  esac
+  save_state; apply_nodes && show_links
+}
+jetpac_sni() { # Jetpac eSIM 免流 SNI 切换
+  need_root || return; load_state
+  title "Jetpac 免流 SNI（当前：$SNI）"
+  msg "1. maps.google.com  2. api.whatsapp.com  3. grab.com  4. wa.me"
+  msg "5. www.microsoft.com（默认）  6. 自定义  0. 返回"
+  local c; read -r -p "选择: " c || return
+  case "$c" in
+    1) SNI="maps.google.com";; 2) SNI="api.whatsapp.com";; 3) SNI="grab.com";;
+    4) SNI="wa.me";; 5) SNI="www.microsoft.com";;
+    6) read -r -p "自定义 SNI 域名: " SNI ;;
+    *) return ;;
+  esac
+  [ -n "$SNI" ] || return
+  save_state; apply_nodes && { ok "SNI 已切到 $SNI，链接已重新生成"; show_links; }
+}
+update_kernel() {
+  need_root || return
+  confirm "更新 sing-box 内核到最新版？" || return
+  [ -x "$GGBOX_BIN" ] && cp -a "$GGBOX_BIN" "$GGBOX_BIN.bak"
+  rm -f "$GGBOX_BIN"
+  ensure_singbox || { mv "$GGBOX_BIN.bak" "$GGBOX_BIN" 2>/dev/null; err "更新失败，已恢复旧内核"; return; }
+  systemctl restart "$SERVICE" 2>/dev/null
+  ok "内核已更新：$("$GGBOX_BIN" version | head -1)"
+}
+uninstall_nodes() {
+  need_root || return
+  warn "卸载节点将停止服务并删除 $GGBOX_DIR（会先备份配置）"
+  confirm "确认卸载？" || return
+  backup_nodes
+  systemctl disable --now "$SERVICE" 2>/dev/null
+  systemctl disable --now gg-argo gg-sub 2>/dev/null
+  rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/gg-argo.service /etc/systemd/system/gg-sub.service
+  systemctl daemon-reload 2>/dev/null
+  rm -rf "$GGBOX_DIR"
+  ok "节点已卸载，备份在 $BACKUP_DIR"
+}
+argo_toggle() { # VMess-WS + cloudflared 快速隧道（免域名）
+  need_root || return; load_state
+  if svc_active gg-argo; then
+    confirm "关闭 Argo 隧道？" || return
+    systemctl disable --now gg-argo 2>/dev/null
+    ARGO_DOMAIN=""; save_state; write_links; show_links; return
+  fi
+  confirm "开启 Argo 快速隧道（下载 cloudflared，VMess 走 443）？" || return
+  local arch; case "$(uname -m)" in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) err "不支持架构"; return;; esac
+  if [ ! -x "$GGBOX_DIR/bin/cloudflared" ]; then
+    mkdir -p "$GGBOX_DIR/bin"
+    curl -fsSL --max-time 120 -o "$GGBOX_DIR/bin/cloudflared" \
+      "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$arch" \
+      || { err "cloudflared 下载失败"; return; }
+    chmod +x "$GGBOX_DIR/bin/cloudflared"
+  fi
+  cat >/etc/systemd/system/gg-argo.service <<EOF
+[Unit]
+Description=gg Argo tunnel
+After=network.target $SERVICE.service
+[Service]
+ExecStart=$GGBOX_DIR/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$PORT_VMESS
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload; systemctl enable --now gg-argo
+  msg "等待隧道域名..."
+  local i domain=""
+  for i in $(seq 1 15); do
+    sleep 2
+    domain=$(journalctl -u gg-argo --no-pager -n 50 2>/dev/null | grep -oE '[a-z0-9-]+\.trycloudflare\.com' | tail -1)
+    [ -n "$domain" ] && break
+  done
+  if [ -n "$domain" ]; then
+    ARGO_DOMAIN="$domain"; save_state; write_links
+    ok "Argo 域名：$domain（重启隧道域名会变，需重新取链接）"; show_links
+  else warn "未取到隧道域名，看日志：journalctl -u gg-argo -n 50"; fi
+}
+sub_server_toggle() { # 订阅 HTTP 服务：随机 token 路径
+  need_root || return; load_state
+  if svc_active gg-sub; then
+    confirm "关闭订阅 HTTP 服务？" || return
+    systemctl disable --now gg-sub 2>/dev/null; ok "已关闭"; return
+  fi
+  [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
+  SUB_PORT="${SUB_PORT:-$(rand_port)}"
+  SUB_TOKEN="${SUB_TOKEN:-$(rand_str 24)}"
+  save_state
+  mkdir -p "$GGBOX_DIR/www/$SUB_TOKEN"
+  cp "$SUBFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sub.txt"
+  cat >/etc/systemd/system/gg-sub.service <<EOF
+[Unit]
+Description=gg subscription http
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 -m http.server $SUB_PORT --directory $GGBOX_DIR/www
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload; systemctl enable --now gg-sub
+  has ufw && ufw status 2>/dev/null | grep -q 'Status: active' && ufw allow "$SUB_PORT/tcp" >/dev/null
+  ok "订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sub.txt"
+  warn "明文 HTTP + 随机 token，链接别外传；云厂商安全列表需放行 TCP $SUB_PORT"
+}
+node_manage_menu() {
+  while :; do
+    title "节点管理"; node_status
+    msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
+    msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
+    msg "9. Jetpac 免流 SNI  10. Argo 隧道开关  11. 订阅 HTTP 开关"
+    msg "12. 更新内核  13. 卸载节点  0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) show_links ;;
+      2) need_root && systemctl start "$SERVICE" ;;
+      3) need_root && systemctl stop "$SERVICE" ;;
+      4) need_root && systemctl restart "$SERVICE" && ok "已重启" ;;
+      5) change_port ;; 6) toggle_extra anytls ;; 7) toggle_extra ss ;;
+      8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
+      11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
+      0) return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
+# ---------- 7. 备份与恢复 ----------
+backup_nodes() {
+  [ -d "$GGBOX_DIR" ] || { warn "无节点目录可备份"; return 1; }
+  mkdir -p "$BACKUP_DIR"
+  local f="$BACKUP_DIR/ggbox-$(date +%Y%m%d%H%M%S).tar.gz"
+  tar -czf "$f" -C "$(dirname "$GGBOX_DIR")" "$(basename "$GGBOX_DIR")" 2>/dev/null \
+    && ok "已备份：$f" || err "备份失败"
+}
+backup_menu() {
+  while :; do
+    title "备份与恢复"
+    msg "1. 备份节点配置  2. 列出备份  3. 恢复备份  0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) backup_nodes ;;
+      2) ls -lh "$BACKUP_DIR" 2>/dev/null || warn "暂无备份" ;;
+      3) need_root || { pause; continue; }
+         ls "$BACKUP_DIR"/*.tar.gz 2>/dev/null | nl -w2 -s'. ' || { warn "暂无备份"; pause; continue; }
+         local n f; read -r -p "输入序号: " n
+         f=$(ls "$BACKUP_DIR"/*.tar.gz 2>/dev/null | sed -n "${n}p")
+         [ -n "$f" ] || { warn "无效序号"; pause; continue; }
+         confirm "恢复 $f 将覆盖当前节点配置，确认？" || { pause; continue; }
+         backup_nodes
+         tar -xzf "$f" -C "$(dirname "$GGBOX_DIR")" && ok "已恢复"
+         apply_nodes ;;
+      0) return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
+# ---------- 入口 ----------
+install_shortcut() {
+  [ "$(id -u)" -eq 0 ] || return 0
+  [ -e /usr/local/bin/gg ] && return 0
+  local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+  if confirm "安装快捷命令 gg 到 /usr/local/bin/gg？"; then
+    install -m 755 "$self" /usr/local/bin/gg && ok "以后输入 gg 即可打开菜单"
+  fi
+}
+main_menu() {
+  install_shortcut
+  while :; do
+    title "gg VPS 工具箱 v$VERSION"
+    msg "1. 系统概览  2. 系统调教  3. Docker 管理  4. 网络测试"
+    msg "5. 节点搭建  6. 节点管理  7. 备份与恢复   0. 退出"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
+      5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;;
+      0) msg "拜拜"; return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+usage() {
+  cat <<EOF
+gg-vps.sh v$VERSION —— VPS 调教 + sing-box 节点搭建（原创实现，无统计上报）
+用法:
+  gg            打开中文交互菜单
+  gg info       系统概览（只读，不需 root）
+  gg nodes      查看节点链接与订阅
+  gg restart    重启节点服务
+  gg genconfig  按当前/默认参数生成 config.json 与链接到 \$GGBOX_DIR（测试/离线用）
+  gg help       本帮助
+环境变量: GGBOX_DIR 节点目录(默认 /etc/ggbox)  GGBOX_BIN sing-box 内核路径
+EOF
+}
+case "${1:-menu}" in
+  menu) main_menu ;;
+  info) sys_info ;;
+  nodes) show_links ;;
+  restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
+  genconfig) # 离线生成：不装服务、不改系统
+    init_state && gen_cert && write_config && write_links \
+      && ok "已生成 $CONF 与 $LINKS" && show_links ;;
+  help|-h|--help) usage ;;
+  *) err "未知参数：$1"; usage; exit 1 ;;
+esac
