@@ -9,7 +9,7 @@
 #   bin456789/reinstall（GPL-3.0）、leitbogioro/Tools InstallNET.sh，感谢两位作者。
 set -u
 
-VERSION="1.1.1"
+VERSION="1.1.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -998,7 +998,12 @@ install_shortcut() {
   local self target="${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
   self=$(readlink -f "$0" 2>/dev/null || echo "$0")
   [ "$self" = "$target" ] && return 0
-  if [ ! -e "$target" ] || ! cmp -s "$self" "$target" 2>/dev/null; then
+  if [ ! -f "$self" ]; then
+    # 经 bash <(curl -sL gg.2788818.xyz) 运行时 $0 是管道，从短域名下载一份装为快捷命令
+    if curl -fsSL --max-time 60 -o "$target" "https://gg.2788818.xyz" 2>/dev/null; then
+      chmod 755 "$target" && ok "快捷命令 gg 已就绪，以后在任何目录输入 gg 即可打开菜单"
+    fi
+  elif [ ! -e "$target" ] || ! cmp -s "$self" "$target" 2>/dev/null; then
     install -m 755 "$self" "$target" 2>/dev/null \
       && ok "快捷命令 gg 已就绪，以后在任何目录输入 gg 即可打开菜单"
   fi
