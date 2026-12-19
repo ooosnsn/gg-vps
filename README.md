@@ -35,7 +35,7 @@ gg help       # 帮助
 - **Docker 管理**：安装、容器启停/重启/日志、镜像列表、清理无用镜像。
 - **网络测试**：ping、下载测速、IP 信息、端口监听、回程路由。
 - **节点搭建**：从 SagerNet/sing-box 官方 Release 下载最新内核（amd64/arm64 自动识别），独立目录 `/etc/ggbox`、systemd 服务 `gg-singbox`，不与老王原脚本的 `/etc/sing-box` 冲突。
-  - 一键四协议：**VLESS-Reality / Hysteria2 / TUIC / VMess-WS**，可选加 **AnyTLS / SS2022 / Socks5**，可选 Argo cloudflared 快速隧道。
+  - 一键四协议：**VLESS-Reality / Hysteria2 / TUIC / VMess-WS**，可选加 **AnyTLS / SS2022 / Socks5 / Snell v6**（节点管理选 16 增删，sing-box 内核原生入站，mode=default，链接 `snell://…?version=6&mode=default` 进订阅；Snell 无 SNI，不参与免流切换），可选 Argo cloudflared 快速隧道。
   - DNS/路由带实测修复设置：Google 8.8.8.8 + `ipv4_only`、route sniff + resolve、`auto_detect_interface`（缺这个会导致部分站点打不开）。
   - **一键免流 SNI（Jetpac/Red Bull）**：节点管理选 9，一键切 maps.google.com（回车默认）/ api.whatsapp.com / grab.com / wa.me / a-trust.at（Red Bull 实测免流），也可直接输入自定义域名（格式校验，不合法重输），选 6 恢复默认 www.microsoft.com。切换时**全协议同步**：Reality 的 SNI 与握手域名、HY2/TUIC/AnyTLS 链接 sni、自签证书（CN+SAN 跟随域名自动重生成）、HY2 伪装站（masquerade）全部换成所选域名，链接与 base64 订阅自动重新生成，HY2 链接带证书指纹 `pinSHA256`。**切换后客户端必须更新订阅/重新导入链接**，否则旧 HY2 链接的指纹 pin 会失效。平时改端口/增删协议不会换证书，指纹保持稳定。
   - 输出全部链接 + base64 订阅，存 `/etc/ggbox/links.txt`、`sub.txt`；可选订阅 HTTP 服务（随机 token 路径）。
@@ -61,7 +61,7 @@ gg help       # 帮助
 
 - **DD 重装会清空整盘**，预计约 15 分钟失联，务必提前备份。甲骨文 ARM/UEFI 机器慎用 Windows（Win11 ARM 镜像为第三方打包）；OpenVZ/LXC 容器不支持 DD。改 SSH 端口重装前先在云控制台安全列表放行新端口。
 
-- **甲骨文等云厂商必须在控制台安全列表放行端口**：Reality/VMess/AnyTLS/SS2022/Socks5 是 TCP，Hysteria2/TUIC 是 **UDP**。只放 TCP 的话 HY2/TUIC 不通。脚本搭建完会明确列出要放行的端口。开启端口跳跃后，跳跃的**整个 UDP 范围**也要放行。
+- **甲骨文等云厂商必须在控制台安全列表放行端口**：Reality/VMess/AnyTLS/SS2022/Socks5/Snell 是 TCP，Hysteria2/TUIC 是 **UDP**。只放 TCP 的话 HY2/TUIC 不通。脚本搭建完会明确列出要放行的端口。开启端口跳跃后，跳跃的**整个 UDP 范围**也要放行。
 - 改 SSH 端口前先在安全列表放行新端口，改完先用新端口开新会话验证，再关旧会话。
 - hy2/tuic/anytls 用自签证书，客户端需开「允许不安全/跳过证书验证」（链接里已带 insecure 参数）。
 - Argo 快速隧道域名重启后会变，变了要重新取链接（`gg nodes`）。
