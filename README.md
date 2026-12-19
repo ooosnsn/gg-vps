@@ -39,7 +39,11 @@ gg help       # 帮助
   - DNS/路由带实测修复设置：Google 8.8.8.8 + `ipv4_only`、route sniff + resolve、`auto_detect_interface`（缺这个会导致部分站点打不开）。
   - **一键免流 SNI（Jetpac/Red Bull）**：节点管理选 9，一键切 maps.google.com（回车默认）/ api.whatsapp.com / grab.com / wa.me / a-trust.at（Red Bull 实测免流），也可直接输入自定义域名（格式校验，不合法重输），选 6 恢复默认 www.microsoft.com。切换时**全协议同步**：Reality 的 SNI 与握手域名、HY2/TUIC/AnyTLS 链接 sni、自签证书（CN+SAN 跟随域名自动重生成）、HY2 伪装站（masquerade）全部换成所选域名，链接与 base64 订阅自动重新生成，HY2 链接带证书指纹 `pinSHA256`。**切换后客户端必须更新订阅/重新导入链接**，否则旧 HY2 链接的指纹 pin 会失效。平时改端口/增删协议不会换证书，指纹保持稳定。
   - 输出全部链接 + base64 订阅，存 `/etc/ggbox/links.txt`、`sub.txt`；可选订阅 HTTP 服务（随机 token 路径）。
-- **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、更新内核、卸载（先备份）。
+  - **端口跳跃（HY2/TUIC）**：节点管理选 14，分别开启/修改/关闭 Hysteria2 与 TUIC 的 UDP 端口跳跃。原理是 iptables/ip6tables nat PREROUTING 把一段 UDP 端口范围 DNAT 到协议主端口，客户端在范围内跳端口，服务端只监听主端口，抗封锁/绕运营商 UDP QoS。范围格式 `起始-结束`（回车默认 HY2 `40000-41000`、TUIC `41001-42000`），校验 1000-65535、起始<结束、最多 10000 个端口、不得与本脚本其他协议端口或另一协议的跳跃范围重叠。规则下发幂等（先删指向主端口的旧规则再加，不堆积、不动别人的 PREROUTING 规则），改 HY2/TUIC 主端口时跳跃自动跟随新主端口；开机由 `gg-hop.service` 自动恢复，两个都关时自动 disable 并删规则。无 iptables/systemctl 时明确报错不开启。
+    - **HY2** 链接自动带 `&mport=起始-结束`，客户端更新订阅后自动跳端口。
+    - **TUIC** 链接不带 `mport`（与甬哥做法一致）：服务端多端口复用已生效，但客户端需手动把端口改到范围内任意端口，或使用支持多端口的客户端配置。
+    - **云厂商安全列表/防火墙必须放行整个 UDP 跳跃范围**，只放主端口的话跳跃端口不通。
+- **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、一键免流 SNI、端口跳跃、更新内核、卸载（先备份，跳跃规则一并清理）。
 - **备份与恢复**：`/etc/ggbox` 打包到 `/root/ggbox-backups/`，可列出/恢复。
 - **一键 DD 重装系统**（`gg dd`）：菜单选系统，下载上游脚本运行（不嵌入上游代码）。支持 Debian 10-13、Ubuntu 20.04-26.04、Rocky/Alma/Oracle Linux 9-10、Fedora 43-44、CentOS 9-10、Alpine、Arch、Kali、openEuler、openSUSE Tumbleweed、fnOS 飞牛、Windows 7/10/11、Windows Server 2019/2022/2025、Windows 11 ARM、自定义 DD 镜像、Alpine 救援系统、netboot.xyz。
   - 后端分工与科技lion 一致：Linux/自定义DD/救援/netboot/Win7/Win11 ARM 走 [bin456789/reinstall](https://github.com/bin456789/reinstall)；Alpine 与主流 Windows 走 [leitbogioro/Tools](https://github.com/leitbogioro/Tools) 的 InstallNET.sh。感谢两位上游作者。
@@ -57,7 +61,7 @@ gg help       # 帮助
 
 - **DD 重装会清空整盘**，预计约 15 分钟失联，务必提前备份。甲骨文 ARM/UEFI 机器慎用 Windows（Win11 ARM 镜像为第三方打包）；OpenVZ/LXC 容器不支持 DD。改 SSH 端口重装前先在云控制台安全列表放行新端口。
 
-- **甲骨文等云厂商必须在控制台安全列表放行端口**：Reality/VMess/AnyTLS/SS2022/Socks5 是 TCP，Hysteria2/TUIC 是 **UDP**。只放 TCP 的话 HY2/TUIC 不通。脚本搭建完会明确列出要放行的端口。
+- **甲骨文等云厂商必须在控制台安全列表放行端口**：Reality/VMess/AnyTLS/SS2022/Socks5 是 TCP，Hysteria2/TUIC 是 **UDP**。只放 TCP 的话 HY2/TUIC 不通。脚本搭建完会明确列出要放行的端口。开启端口跳跃后，跳跃的**整个 UDP 范围**也要放行。
 - 改 SSH 端口前先在安全列表放行新端口，改完先用新端口开新会话验证，再关旧会话。
 - hy2/tuic/anytls 用自签证书，客户端需开「允许不安全/跳过证书验证」（链接里已带 insecure 参数）。
 - Argo 快速隧道域名重启后会变，变了要重新取链接（`gg nodes`）。
