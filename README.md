@@ -11,7 +11,7 @@ VPS 系统调教 + sing-box 节点搭建 + 一键 DD 重装系统，单文件 ba
 curl -fsSL -o gg-vps.sh https://raw.githubusercontent.com/ooosnsn/gg-vps/main/gg-vps.sh && chmod +x gg-vps.sh && ./gg-vps.sh
 ```
 
-首次运行会询问是否安装快捷命令，装好后以后直接输入 `gg` 打开菜单。
+root 首次运行菜单会自动安装快捷命令到 `/usr/local/bin/gg`（不再询问，版本变化时自动同步），以后在任何目录直接输入 `gg` 打开菜单。`gg update` 可从 GitHub 更新到最新版。
 
 命令行入口：
 
