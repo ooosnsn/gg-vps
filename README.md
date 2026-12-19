@@ -37,7 +37,7 @@ gg help       # 帮助
 - **节点搭建**：从 SagerNet/sing-box 官方 Release 下载最新内核（amd64/arm64 自动识别），独立目录 `/etc/ggbox`、systemd 服务 `gg-singbox`，不与老王原脚本的 `/etc/sing-box` 冲突。
   - 一键四协议：**VLESS-Reality / Hysteria2 / TUIC / VMess-WS**，可选加 **AnyTLS / SS2022 / Socks5**，可选 Argo cloudflared 快速隧道。
   - DNS/路由带实测修复设置：Google 8.8.8.8 + `ipv4_only`、route sniff + resolve、`auto_detect_interface`（缺这个会导致部分站点打不开）。
-  - **Jetpac 免流 SNI**：节点管理里一键切 maps.google.com / api.whatsapp.com / grab.com / wa.me。
+  - **一键免流 SNI（Jetpac/Red Bull）**：节点管理选 9，一键切 maps.google.com（回车默认）/ api.whatsapp.com / grab.com / wa.me / a-trust.at（Red Bull 实测免流），也可直接输入自定义域名（格式校验，不合法重输），选 6 恢复默认 www.microsoft.com。切换时**全协议同步**：Reality 的 SNI 与握手域名、HY2/TUIC/AnyTLS 链接 sni、自签证书（CN+SAN 跟随域名自动重生成）、HY2 伪装站（masquerade）全部换成所选域名，链接与 base64 订阅自动重新生成，HY2 链接带证书指纹 `pinSHA256`。**切换后客户端必须更新订阅/重新导入链接**，否则旧 HY2 链接的指纹 pin 会失效。平时改端口/增删协议不会换证书，指纹保持稳定。
   - 输出全部链接 + base64 订阅，存 `/etc/ggbox/links.txt`、`sub.txt`；可选订阅 HTTP 服务（随机 token 路径）。
 - **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、更新内核、卸载（先备份）。
 - **备份与恢复**：`/etc/ggbox` 打包到 `/root/ggbox-backups/`，可列出/恢复。
