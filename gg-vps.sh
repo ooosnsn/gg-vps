@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.4.2"
+VERSION="1.4.3"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -564,6 +564,10 @@ write_links() { # 生成全部节点链接 + base64 订阅
     echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#gg-Reality"
     echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#gg-Hysteria2"
     echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC"
+    # TUIC 链接无 mport 字段：跳跃开启时额外生成一个范围内端口的节点，客户端直接选它
+    if [ -n "${TUIC_HOP:-}" ]; then
+      echo "tuic://$UUID:$PASSWORD@$host:${TUIC_HOP%%-*}?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC-跳跃${TUIC_HOP}"
+    fi
     if [ -n "${ARGO_DOMAIN:-}" ]; then
       vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
     else
