@@ -1,6 +1,6 @@
 # gg-vps.sh —— gg 自己的 VPS 一键脚本
 
-VPS 系统调教 + sing-box 节点搭建 + 一键 DD 重装系统，单文件 bash，中文菜单。
+VPS 系统调教 + sing-box 节点搭建 + 一键 DD 重装系统 + 甬哥五合一精装桶，单文件 bash，中文菜单。
 功能灵感来自科技lion kejilion/sh（Apache-2.0）的 VPS 管理思路与老王 eooce/Sing-box（MIT）的多协议节点思路；本脚本为原创实现，未复制其代码。**无任何统计上报/遥测。**
 
 ## 安装
@@ -21,12 +21,13 @@ gg info       # 系统概览（只读，不需 root）
 gg nodes      # 查看节点链接与订阅
 gg restart    # 重启节点服务
 gg dd         # 一键 DD 重装系统（清空整盘！）
+gg yg         # 甬哥五合一精装桶
 gg help       # 帮助
 ```
 
 ## 功能
 
-主菜单：1 系统概览 / 2 系统调教 / 3 Docker 管理 / 4 网络测试 / 5 节点搭建 / 6 节点管理 / 7 备份与恢复 / 8 一键DD重装系统
+主菜单：1 系统概览 / 2 系统调教 / 3 Docker 管理 / 4 网络测试 / 5 节点搭建 / 6 节点管理 / 7 备份与恢复 / 8 一键DD重装系统 / 9 甬哥五合一精装桶
 
 - **系统调教**：系统更新、垃圾清理、BBR、swap、时区 Asia/Shanghai、DNS 优化、SSH 端口修改、fail2ban、防火墙端口（ufw 优先）、常用工具、内核参数优化、改主机名、重启服务器。改系统文件前自动备份，破坏性操作二次确认。
 - **Docker 管理**：安装、容器启停/重启/日志、镜像列表、清理无用镜像。
@@ -43,6 +44,11 @@ gg help       # 帮助
   - 安全流程比原版更严：红字警告 + 显示当前机器信息防装错；执行前完整打印将运行的命令（密码打码）；必须输入大写 `DD` 再加一次 y/n 双重确认，取消则不下载不运行；上游脚本失败不重启；成功后 10 秒倒计时可 Ctrl+C 取消重启。
   - Linux 可自设 root 密码、SSH 端口、静态 IP `--ci`。**默认密码警告**：不设密码时 root 默认 `123@@@`（InstallNET 的 Alpine 为 `LeitboGi0ro`、Windows 为 `Teddysun.com`，reinstall 的 Windows 为 `123@@@`），都是公开默认值，**装完第一时间改密码**。
   - **静态 IP 必须加 `--ci`**：静态 IP 机器装 Debian/Ubuntu/RHEL 系时在菜单里选加 `--ci`，否则新系统可能没网；DHCP 机器（如甲骨文默认）不要加。
+- **甬哥五合一精装桶**（`gg yg`）：菜单壳集成上游 [yonggekkk/sing-box-yg](https://github.com/yonggekkk/sing-box-yg)（GPL-3.0，感谢甬哥kkk），下载运行其 `sb.sh`，不嵌入上游代码。五协议共存：**Vless-reality-vision / Vmess-ws(tls)+Argo / Hysteria-2 / Tuic-v5 / Anytls**。
+  - 独家点：自签/acme 双证书切换、Argo 固定+临时双隧道共存、Psiphon 赛风分流、本地 IP 订阅、Mihomo 与 sing-box 客户端配置生成。它与 gg 自带五协议功能重叠，独家价值就在这些。
+  - 子菜单：安装/更新、进入甬哥主菜单、查看节点/订阅、服务状态（只读）、卸载。装完快捷命令 `sb`，配置在 `/etc/s-box`，服务名 `sing-box`/`argo`。
+  - **冲突警告**：甬哥快捷命令 `sb` 与老王脚本的 `sb` 同名，后装的会覆盖先装的快捷入口（节点本身不互相删除）。与 gg 自带节点（`/etc/ggbox`）、老王（`/etc/sing-box`）可并存，但端口不能撞；甲骨文等云厂商控制台要放行它用的 TCP/UDP 端口（HY2/TUIC 是 UDP）。
+  - 安装前会打印将下载的 URL 与将运行的命令并要求确认，取消则不下载不运行；卸载走甬哥自己菜单（选 2），本脚本不直接删 `/etc/s-box`。
 
 ## 注意事项
 
