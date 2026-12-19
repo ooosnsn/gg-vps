@@ -4,12 +4,13 @@
 #               老王 eooce/Sing-box（MIT，sing-box 多协议节点思路）。
 # 本脚本为原创实现，未复制上述项目代码，不使用其名称/logo 作为品牌。
 # 无任何统计上报/遥测。破坏性操作均二次确认，改系统文件前自动备份。
-# 用法：gg（菜单）| gg info | gg nodes | gg restart | gg dd | gg help
+# 用法：gg（菜单）| gg info | gg nodes | gg restart | gg dd | gg yg | gg help
 # DD 重装为菜单壳，调用上游开源脚本（下载后运行，不嵌入其代码）：
 #   bin456789/reinstall（GPL-3.0）、leitbogioro/Tools InstallNET.sh，感谢两位作者。
+# 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.1.2"
+VERSION="1.2.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -22,6 +23,10 @@ if [ "$GGBOX_DIR" != "/etc/ggbox" ]; then DD_DIR="${GG_DD_DIR:-$GGBOX_DIR/dd}"
 else DD_DIR="${GG_DD_DIR:-/root/ggbox-dd}"; fi   # DD 上游脚本下载目录
 DD_REINSTALL_URL="https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh"
 DD_INSTALLNET_URL="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/InstallNET.sh"
+if [ "$GGBOX_DIR" != "/etc/ggbox" ]; then YG_DIR="${GG_YG_DIR:-$GGBOX_DIR/yg}"
+else YG_DIR="${GG_YG_DIR:-/root/ggbox-yg}"; fi   # 甬哥上游脚本下载目录
+YG_URL="https://raw.githubusercontent.com/yonggekkk/sing-box-yg/main/sb.sh"
+YG_SBOX_DIR="${GG_YG_SBOX_DIR:-/etc/s-box}"      # 甬哥配置目录（上游固定路径）
 SERVICE="gg-singbox"
 CERT_CN="www.bing.com"                          # 自签证书域名（hy2/tuic/anytls 用）
 
@@ -991,6 +996,110 @@ dd_menu() {
   done
 }
 
+# ---------- 甬哥五合一精装桶（菜单壳集成上游 yonggekkk/sing-box-yg） ----------
+yg_installed() { [ -d "$YG_SBOX_DIR" ] || [ -x /usr/bin/sb ]; }
+
+yg_header() {
+  title "甬哥五合一精装桶 sing-box-yg"
+  msg "五协议：Vless-reality-vision / Vmess-ws(tls)+Argo / Hysteria-2 / Tuic-v5 / Anytls"
+  msg "独家：自签/acme 双证书切换、Argo 固定+临时双隧道共存、Psiphon 赛风分流，"
+  msg "      本地 IP 订阅、Mihomo 与 sing-box 客户端配置生成。"
+  msg "上游作者：甬哥kkk，项目：github.com/yonggekkk/sing-box-yg（GPL-3.0）"
+  msg "本菜单只是下载运行上游脚本，不嵌入其代码。装完快捷命令 sb，配置在 /etc/s-box。"
+  printf '%s⚠ 冲突提醒：甬哥快捷命令 sb 与老王脚本的 sb 同名，后装的会覆盖先装的快捷入口（节点本身不互相删除）。%s\n' "$C_Y" "$C_0"
+  warn "与 gg 自带节点（/etc/ggbox）、老王（/etc/sing-box）可并存，但端口不能撞；"
+  warn "甲骨文等云厂商控制台要放行它用的 TCP/UDP 端口（HY2/TUIC 是 UDP）。"
+  msg "它与 gg 自带五协议功能重叠，独家价值在双证书切换、Argo 双隧道、Psiphon 分流、客户端配置。"
+}
+
+yg_install() { # 安装/更新：打印 URL 与命令 -> 确认 -> 下载校验 -> 运行上游
+  title "安装/更新甬哥五合一精装桶"
+  msg "将下载：$YG_URL"
+  msg "保存到：$YG_DIR/sb.sh"
+  msg "将运行：bash $YG_DIR/sb.sh（进入甬哥菜单后选 1 一键安装，或选 7 更新脚本）"
+  warn "安装会写入 /etc/s-box 并注册 sing-box 服务、快捷命令 sb（覆盖老王的 sb 入口）。"
+  if ! confirm "确认下载并运行甬哥上游脚本？"; then
+    msg "已取消，未下载、未运行任何脚本。"; return
+  fi
+  need_root || return
+  has curl || { err "需要 curl，请先装常用工具"; return; }
+  mkdir -p "$YG_DIR" || { err "无法创建 $YG_DIR"; return; }
+  msg "下载上游脚本到 $YG_DIR/sb.sh ..."
+  if ! curl -fsSL --max-time 60 -o "$YG_DIR/sb.sh" "$YG_URL" || [ ! -s "$YG_DIR/sb.sh" ]; then
+    err "下载失败或文件为空，已中止，未运行。检查网络后重试。"
+    rm -f "$YG_DIR/sb.sh"; return
+  fi
+  head -1 "$YG_DIR/sb.sh" | grep -q 'sh' || { err "下载内容不像 shell 脚本，已中止"; rm -f "$YG_DIR/sb.sh"; return; }
+  ok "下载完成，开始运行上游脚本（过程中按它的提示操作）..."
+  bash "$YG_DIR/sb.sh"
+  msg "上游脚本已退出。以后输入 sb 或 gg yg 进入甬哥菜单。"
+}
+
+yg_run_sb() { # 进入甬哥主菜单（$1=给用户的选单提示，可空）
+  if ! yg_installed; then
+    warn "还没安装甬哥五合一，请先选 1 安装。"; return
+  fi
+  need_root || return
+  [ -n "${1:-}" ] && msg "$1"
+  if [ -x /usr/bin/sb ]; then bash /usr/bin/sb
+  elif has sb; then sb
+  else err "找不到 sb 快捷命令，请先选 1 安装/更新。"; fi
+}
+
+yg_status() { # 只读状态检查
+  title "甬哥五合一状态"
+  if [ -d "$YG_SBOX_DIR" ]; then ok "配置目录存在：$YG_SBOX_DIR"
+  else warn "配置目录不存在：$YG_SBOX_DIR（未安装）"; fi
+  if [ -x /usr/bin/sb ]; then ok "快捷命令存在：/usr/bin/sb"
+  elif has sb; then ok "快捷命令存在：$(command -v sb)"
+  else warn "快捷命令 sb 不存在（未安装，或已被其他脚本覆盖）"; fi
+  if [ -x "$YG_SBOX_DIR/sing-box" ]; then
+    msg "内核版本：$("$YG_SBOX_DIR/sing-box" version 2>/dev/null | awk '/version/{print $NF}' | head -1)"
+  fi
+  if has systemctl; then
+    local svc_st
+    svc_st=$(systemctl is-active sing-box 2>/dev/null || true); msg "sing-box 服务：${svc_st:-未知/未注册}"
+    svc_st=$(systemctl is-active argo 2>/dev/null || true); msg "argo 服务：${svc_st:-未知/未注册}"
+  fi
+  if pgrep -f "$YG_SBOX_DIR/sing-box" >/dev/null 2>&1; then ok "sing-box 进程运行中（$YG_SBOX_DIR）"
+  else warn "未发现 $YG_SBOX_DIR/sing-box 进程"; fi
+  yg_installed || msg "提示：选 1 即可安装甬哥五合一。"
+}
+
+yg_uninstall() { # 警告后进甬哥菜单卸载，不自己删 /etc/s-box
+  if ! yg_installed; then
+    warn "还没安装甬哥五合一，无需卸载。"; return
+  fi
+  printf '%s⚠ 卸载会删除甬哥全部节点配置（/etc/s-box）、sing-box/argo 服务与 sb 快捷命令，不可恢复！%s\n' "$C_R" "$C_0"
+  msg "建议先备份：tar czf /root/s-box-backup-\$(date +%Y%m%d%H%M%S).tar.gz /etc/s-box"
+  if ! confirm "确认要卸载甬哥五合一？"; then msg "已取消，未做任何修改。"; return; fi
+  yg_run_sb "进入甬哥主菜单后选 2「删除卸载 Sing-box」完成卸载。"
+}
+
+yg_menu() {
+  while :; do
+    yg_header
+    msg "------------------------"
+    msg "1. 安装/更新甬哥五合一"
+    msg "2. 进入甬哥主菜单"
+    msg "3. 查看节点/订阅"
+    msg "4. 服务状态"
+    msg "5. 卸载甬哥五合一"
+    msg "0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) yg_install ;;
+      2) yg_run_sb ;;
+      3) yg_run_sb "进入甬哥主菜单后选 9「刷新并查看节点」看节点/订阅/客户端配置。" ;;
+      4) yg_status ;;
+      5) yg_uninstall ;;
+      0) return ;;
+      *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
 # ---------- 入口 ----------
 install_shortcut() {
   # 快捷命令 gg：root 运行菜单时自动安装/更新到 /usr/local/bin/gg，不再询问
@@ -1031,11 +1140,13 @@ main_menu() {
     title "gg VPS 工具箱 v$VERSION"
     msg "1. 系统概览  2. 系统调教  3. Docker 管理  4. 网络测试"
     msg "5. 节点搭建  6. 节点管理  7. 备份与恢复   8. 一键DD重装系统"
+    msg "9. 甬哥五合一精装桶"
     msg "0. 退出"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
       5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;; 8) dd_menu ;;
+      9) yg_menu ;;
       0) msg "拜拜"; return ;; *) warn "无效选择" ;;
     esac
     pause
@@ -1050,6 +1161,7 @@ gg-vps.sh v$VERSION —— VPS 调教 + sing-box 节点搭建（原创实现，�
   gg nodes      查看节点链接与订阅
   gg restart    重启节点服务
   gg dd         一键 DD 重装系统（清空整盘！菜单内双重确认）
+  gg yg         甬哥五合一精装桶（sing-box-yg 菜单壳集成）
   gg update     从 GitHub 更新脚本到最新版（快捷命令 gg 同步更新）
   gg genconfig  按当前/默认参数生成 config.json 与链接到 \$GGBOX_DIR（测试/离线用）
   gg help       本帮助
@@ -1062,6 +1174,7 @@ case "${1:-menu}" in
   nodes) show_links ;;
   restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
   dd) dd_menu ;;
+  yg) yg_menu ;;
   update) self_update ;;
   genconfig) # 离线生成：不装服务、不改系统
     init_state && gen_cert && write_config && write_links \
