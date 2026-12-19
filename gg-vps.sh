@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.2.1"
+VERSION="1.3.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -33,7 +33,7 @@ LW_SHORTCUT="${GG_LW_SHORTCUT:-/usr/local/bin/lw}"   # 老王快捷命令（复�
 # sb 入口候选：甬哥/老王都装 /usr/bin/sb 互相覆盖；老王真身在 /etc/sing-box/sb.sh（sb 是指向它的软链）
 SB_CANDIDATES="${GG_SB_PATHS:-/usr/bin/sb /usr/local/bin/sb $HOME/bin/sb $LW_DIR/sb.sh}"
 SERVICE="gg-singbox"
-CERT_CN="www.bing.com"                          # 自签证书域名（hy2/tuic/anytls 用）
+CERT_CN="www.bing.com"                          # 自签证书域名默认值（hy2/tuic/anytls 用；免流切换后跟随 SNI 并持久化到 state.env）
 
 # ---------- 基础工具 ----------
 if [ -t 1 ]; then
@@ -405,12 +405,12 @@ net_menu() {
 
 # ---------- 5/6. 节点（sing-box） ----------
 # state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
-load_state() { [ -f "$STATE" ] && . "$STATE"; }
+load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; }
 save_state() {
   mkdir -p "$GGBOX_DIR"
   {
     for v in UUID PASSWORD PORT_REALITY PORT_HY2 PORT_TUIC PORT_VMESS PORT_ANYTLS \
-             PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI WS_PATH \
+             PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI CERT_CN WS_PATH \
              SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
              ARGO_DOMAIN SUB_PORT SUB_TOKEN; do
       printf '%s=%q\n' "$v" "${!v:-}"
@@ -465,15 +465,30 @@ ensure_singbox() { # 从官方 GitHub Release 下载内核到 $GGBOX_BIN
   rm -rf "$tmp"
   ok "sing-box 已安装：$("$GGBOX_BIN" version | head -1)"
 }
-gen_cert() { # hy2/tuic/anytls 自签证书
+cert_cn_of() { # 读现有证书 CN（读不到输出空）
+  has openssl || return 0
+  openssl x509 -noout -subject -nameopt RFC2253 -in "$CERT_DIR/cert.pem" 2>/dev/null \
+    | sed -n 's/.*CN=\([^,]*\).*/\1/p'
+}
+cert_fingerprint() { # 证书 SHA256 指纹（冒号转 %3A，供 hy2 链接 pinSHA256）
+  has openssl || return 0
+  openssl x509 -noout -fingerprint -sha256 -in "$CERT_DIR/cert.pem" 2>/dev/null \
+    | cut -d= -f2 | tr ':' '%' | sed 's/%/%3A/g'
+}
+gen_cert() { # hy2/tuic/anytls 自签证书；现有证书 CN 与 $CERT_CN 一致则保留（指纹稳定），不一致才重生成
   mkdir -p "$CERT_DIR"
-  [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ] && return 0
+  if [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ]; then
+    local cur; cur=$(cert_cn_of)
+    [ -z "$cur" ] || [ "$cur" = "$CERT_CN" ] && return 0
+    msg "证书域名 $cur → $CERT_CN，重新生成自签证书..."
+  fi
   has openssl || pkg_install openssl || return 1
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
     -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" \
     -subj "/CN=$CERT_CN" -addext "subjectAltName=DNS:$CERT_CN" >/dev/null 2>&1 \
     || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" -subj "/CN=$CERT_CN" >/dev/null 2>&1
+    -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" -subj "/CN=$CERT_CN" >/dev/null 2>&1 \
+    || { err "生成自签证书失败"; return 1; }
   chmod 600 "$CERT_DIR/key.pem"
 }
 write_config() { # 按 state 生成 config.json（DNS/路由带 gg 实测修复设置）
@@ -507,6 +522,7 @@ write_config() { # 按 state 生成 config.json（DNS/路由带 gg 实测修复�
          "private_key": "$REALITY_PRIV", "short_id": ["$SHORT_ID"]}}},
     {"type": "hysteria2", "tag": "hy2-in", "listen": "::", "listen_port": $PORT_HY2,
      "users": [{"name": "gg", "password": "$PASSWORD"}],
+     "masquerade": "https://$CERT_CN",
      "tls": {"enabled": true, "alpn": ["h3"],
        "certificate_path": "$CERT_DIR/cert.pem", "key_path": "$CERT_DIR/key.pem"}},
     {"type": "tuic", "tag": "tuic-in", "listen": "::", "listen_port": $PORT_TUIC,
@@ -538,12 +554,13 @@ node_ip() { # 链接里用的服务器地址（优先 v4）
 }
 write_links() { # 生成全部节点链接 + base64 订阅
   load_state
-  local ip host vmess_json
+  local ip host vmess_json pin
   ip=$(node_ip); host="$ip"
+  pin=$(cert_fingerprint); [ -n "$pin" ] && pin="&pinSHA256=$pin"
   case "$ip" in *:*) host="[$ip]" ;; esac   # IPv6 加括号
   {
     echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#gg-Reality"
-    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1#gg-Hysteria2"
+    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin#gg-Hysteria2"
     echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC"
     if [ -n "${ARGO_DOMAIN:-}" ]; then
       vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
@@ -621,7 +638,7 @@ build_nodes() {
   PORT_HY2=$(ask_port "Hysteria2(UDP)" "$PORT_HY2")
   PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC")
   PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS")
-  msg "Reality SNI 当前：$SNI（Jetpac 免流可在节点管理里切）"
+  msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
   confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
   confirm "可选加 SS2022？" && ENABLE_SS=1
   confirm "可选加 Socks5？" && ENABLE_SOCKS=1
@@ -658,20 +675,39 @@ toggle_extra() { # toggle_extra anytls|ss|socks
   esac
   save_state; apply_nodes && show_links
 }
-jetpac_sni() { # Jetpac eSIM 免流 SNI 切换
+valid_domain() { # 域名格式校验（免流自定义 SNI 用）
+  printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$'
+}
+jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 SNI+证书+masquerade+链接
   need_root || return; load_state
-  title "Jetpac 免流 SNI（当前：$SNI）"
-  msg "1. maps.google.com  2. api.whatsapp.com  3. grab.com  4. wa.me"
-  msg "5. www.microsoft.com（默认）  6. 自定义  0. 返回"
-  local c; read -r -p "选择: " c || return
-  case "$c" in
-    1) SNI="maps.google.com";; 2) SNI="api.whatsapp.com";; 3) SNI="grab.com";;
-    4) SNI="wa.me";; 5) SNI="www.microsoft.com";;
-    6) read -r -p "自定义 SNI 域名: " SNI ;;
-    *) return ;;
-  esac
-  [ -n "$SNI" ] || return
-  save_state; apply_nodes && { ok "SNI 已切到 $SNI，链接已重新生成"; show_links; }
+  title "一键免流 SNI（Jetpac/Red Bull，当前：$SNI）"
+  msg "切换后 Reality/HY2/TUIC/AnyTLS 的 SNI、自签证书、HY2 伪装站全部同步为所选域名，"
+  msg "链接与订阅自动重新生成（HY2 带证书指纹 pinSHA256），客户端记得更新订阅。"
+  local c domain=""
+  while :; do
+    msg "1. maps.google.com（回车默认）  2. api.whatsapp.com  3. grab.com  4. wa.me"
+    msg "5. a-trust.at（Red Bull 实测免流）  6. www.microsoft.com（恢复默认）  0. 返回"
+    read -r -p "选择序号，或直接输入自定义域名: " c || return
+    c=$(printf '%s' "$c" | tr 'A-Z' 'a-z' | tr -d ' ')
+    case "$c" in
+      ""|1) domain="maps.google.com" ;;
+      2) domain="api.whatsapp.com" ;;
+      3) domain="grab.com" ;;
+      4) domain="wa.me" ;;
+      5) domain="a-trust.at" ;;
+      6) domain="www.microsoft.com" ;;
+      0) return ;;
+      *) domain="$c" ;;
+    esac
+    valid_domain "$domain" && break
+    err "域名不合法：$domain，请重新输入（或输 0 返回）"
+  done
+  SNI="$domain"; CERT_CN="$domain"
+  save_state
+  apply_nodes || return
+  ok "免流 SNI 已切到 $domain，全协议链接与订阅已重新生成"
+  warn "客户端请更新订阅/重新导入链接（HY2 证书指纹已变，旧链接 pin 会失效）"
+  show_links
 }
 update_kernel() {
   need_root || return
@@ -766,7 +802,7 @@ node_manage_menu() {
     title "节点管理"; node_status
     msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
     msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
-    msg "9. Jetpac 免流 SNI  10. Argo 隧道开关  11. 订阅 HTTP 开关"
+    msg "9. 一键免流 SNI（Jetpac/Red Bull）  10. Argo 隧道开关  11. 订阅 HTTP 开关"
     msg "12. 更新内核  13. 卸载节点  0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
