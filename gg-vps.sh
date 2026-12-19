@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.5.0"
+VERSION="1.5.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -587,7 +587,8 @@ write_links() { # 生成全部节点链接 + base64 订阅
     [ "$ENABLE_SS" = 1 ] && \
       echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}gg-SS2022"
     [ "$ENABLE_SNELL" = 1 ] && \
-      echo "snell://$SNELL_PSK@$host:$PORT_SNELL?version=6&mode=default#${fp}gg-Snell-v6"
+      # PSK 三处都放：userinfo（Potatso/Surge 格式）+ psk/password 参数（小火箭只认 password=，只放 userinfo 会导入空密码）
+      echo "snell://$SNELL_PSK@$host:$PORT_SNELL?version=6&mode=default&psk=$SNELL_PSK&password=$SNELL_PSK#${fp}gg-Snell-v6"
     [ "$ENABLE_SOCKS" = 1 ] && \
       echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
   } >"$LINKS"
