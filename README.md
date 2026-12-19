@@ -1,6 +1,6 @@
 # gg-vps.sh —— gg 自己的 VPS 一键脚本
 
-VPS 系统调教 + sing-box 节点搭建，单文件 bash，中文菜单。
+VPS 系统调教 + sing-box 节点搭建 + 一键 DD 重装系统，单文件 bash，中文菜单。
 功能灵感来自科技lion kejilion/sh（Apache-2.0）的 VPS 管理思路与老王 eooce/Sing-box（MIT）的多协议节点思路；本脚本为原创实现，未复制其代码。**无任何统计上报/遥测。**
 
 ## 安装
@@ -20,12 +20,13 @@ gg            # 中文交互菜单
 gg info       # 系统概览（只读，不需 root）
 gg nodes      # 查看节点链接与订阅
 gg restart    # 重启节点服务
+gg dd         # 一键 DD 重装系统（清空整盘！）
 gg help       # 帮助
 ```
 
 ## 功能
 
-主菜单：1 系统概览 / 2 系统调教 / 3 Docker 管理 / 4 网络测试 / 5 节点搭建 / 6 节点管理 / 7 备份与恢复
+主菜单：1 系统概览 / 2 系统调教 / 3 Docker 管理 / 4 网络测试 / 5 节点搭建 / 6 节点管理 / 7 备份与恢复 / 8 一键DD重装系统
 
 - **系统调教**：系统更新、垃圾清理、BBR、swap、时区 Asia/Shanghai、DNS 优化、SSH 端口修改、fail2ban、防火墙端口（ufw 优先）、常用工具、内核参数优化、改主机名、重启服务器。改系统文件前自动备份，破坏性操作二次确认。
 - **Docker 管理**：安装、容器启停/重启/日志、镜像列表、清理无用镜像。
@@ -37,8 +38,15 @@ gg help       # 帮助
   - 输出全部链接 + base64 订阅，存 `/etc/ggbox/links.txt`、`sub.txt`；可选订阅 HTTP 服务（随机 token 路径）。
 - **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、更新内核、卸载（先备份）。
 - **备份与恢复**：`/etc/ggbox` 打包到 `/root/ggbox-backups/`，可列出/恢复。
+- **一键 DD 重装系统**（`gg dd`）：菜单选系统，下载上游脚本运行（不嵌入上游代码）。支持 Debian 10-13、Ubuntu 20.04-26.04、Rocky/Alma/Oracle Linux 9-10、Fedora 43-44、CentOS 9-10、Alpine、Arch、Kali、openEuler、openSUSE Tumbleweed、fnOS 飞牛、Windows 7/10/11、Windows Server 2019/2022/2025、Windows 11 ARM、自定义 DD 镜像、Alpine 救援系统、netboot.xyz。
+  - 后端分工与科技lion 一致：Linux/自定义DD/救援/netboot/Win7/Win11 ARM 走 [bin456789/reinstall](https://github.com/bin456789/reinstall)；Alpine 与主流 Windows 走 [leitbogioro/Tools](https://github.com/leitbogioro/Tools) 的 InstallNET.sh。感谢两位上游作者。
+  - 安全流程比原版更严：红字警告 + 显示当前机器信息防装错；执行前完整打印将运行的命令（密码打码）；必须输入大写 `DD` 再加一次 y/n 双重确认，取消则不下载不运行；上游脚本失败不重启；成功后 10 秒倒计时可 Ctrl+C 取消重启。
+  - Linux 可自设 root 密码、SSH 端口、静态 IP `--ci`。**默认密码警告**：不设密码时 root 默认 `123@@@`（InstallNET 的 Alpine 为 `LeitboGi0ro`、Windows 为 `Teddysun.com`，reinstall 的 Windows 为 `123@@@`），都是公开默认值，**装完第一时间改密码**。
+  - **静态 IP 必须加 `--ci`**：静态 IP 机器装 Debian/Ubuntu/RHEL 系时在菜单里选加 `--ci`，否则新系统可能没网；DHCP 机器（如甲骨文默认）不要加。
 
 ## 注意事项
+
+- **DD 重装会清空整盘**，预计约 15 分钟失联，务必提前备份。甲骨文 ARM/UEFI 机器慎用 Windows（Win11 ARM 镜像为第三方打包）；OpenVZ/LXC 容器不支持 DD。改 SSH 端口重装前先在云控制台安全列表放行新端口。
 
 - **甲骨文等云厂商必须在控制台安全列表放行端口**：Reality/VMess/AnyTLS/SS2022/Socks5 是 TCP，Hysteria2/TUIC 是 **UDP**。只放 TCP 的话 HY2/TUIC 不通。脚本搭建完会明确列出要放行的端口。
 - 改 SSH 端口前先在安全列表放行新端口，改完先用新端口开新会话验证，再关旧会话。
