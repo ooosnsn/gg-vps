@@ -13,6 +13,8 @@ bash <(curl -sL gg.2788818.xyz)
 
 root 首次运行菜单会自动安装快捷命令到 `/usr/local/bin/gg`（不再询问，版本变化时自动同步），以后在任何目录直接输入 `gg` 打开菜单。`gg update` 可从 GitHub 更新到最新版。
 
+快捷命令一览：`gg` = 本脚本菜单；`yg` = 甬哥五合一菜单；`lw` = 老王脚本菜单。甬哥与老王原装入口都叫 `sb` 会互相覆盖，本脚本把它们按归属复制成 `yg` / `lw`（复制件，互不影响），原 `sb` 保留兼容。
+
 命令行入口：
 
 ```bash
@@ -46,8 +48,9 @@ gg help       # 帮助
   - **静态 IP 必须加 `--ci`**：静态 IP 机器装 Debian/Ubuntu/RHEL 系时在菜单里选加 `--ci`，否则新系统可能没网；DHCP 机器（如甲骨文默认）不要加。
 - **甬哥五合一精装桶**（`gg yg`）：菜单壳集成上游 [yonggekkk/sing-box-yg](https://github.com/yonggekkk/sing-box-yg)（GPL-3.0，感谢甬哥kkk），下载运行其 `sb.sh`，不嵌入上游代码。五协议共存：**Vless-reality-vision / Vmess-ws(tls)+Argo / Hysteria-2 / Tuic-v5 / Anytls**。
   - 独家点：自签/acme 双证书切换、Argo 固定+临时双隧道共存、Psiphon 赛风分流、本地 IP 订阅、Mihomo 与 sing-box 客户端配置生成。它与 gg 自带五协议功能重叠，独家价值就在这些。
-  - 子菜单：安装/更新、进入甬哥主菜单、查看节点/订阅、服务状态（只读）、卸载。装完快捷命令 `sb`，配置在 `/etc/s-box`，服务名 `sing-box`/`argo`。
-  - **冲突警告**：甬哥快捷命令 `sb` 与老王脚本的 `sb` 同名，后装的会覆盖先装的快捷入口（节点本身不互相删除）。与 gg 自带节点（`/etc/ggbox`）、老王（`/etc/sing-box`）可并存，但端口不能撞；甲骨文等云厂商控制台要放行它用的 TCP/UDP 端口（HY2/TUIC 是 UDP）。
+  - 子菜单：安装/更新、进入甬哥主菜单、查看节点/订阅、服务状态（只读）、卸载、修复快捷命令。配置在 `/etc/s-box`，服务名 `sing-box`/`argo`，快捷命令 `yg`。
+  - **快捷命令已分家**：甬哥与老王原装入口都叫 `sb`，后装的会覆盖先装的 `sb`（节点本身不互相删除）。安装/更新甬哥后本脚本自动修复，也可在子菜单选 6 手动修复：按内容判归属，把甬哥入口复制为 `/usr/local/bin/yg`、老王入口（真身 `/etc/sing-box/sb.sh`）复制为 `/usr/local/bin/lw`，是复制件不是软链，之后 `sb` 再被谁覆盖都不影响 `yg`/`lw`。以后甬哥输 `yg`、老王输 `lw`。
+  - 与 gg 自带节点（`/etc/ggbox`）、老王（`/etc/sing-box`）可并存，但端口不能撞；甲骨文等云厂商控制台要放行它用的 TCP/UDP 端口（HY2/TUIC 是 UDP）。
   - 安装前会打印将下载的 URL 与将运行的命令并要求确认，取消则不下载不运行；卸载走甬哥自己菜单（选 2），本脚本不直接删 `/etc/s-box`。
 
 ## 注意事项
