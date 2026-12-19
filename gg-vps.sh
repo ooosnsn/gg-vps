@@ -577,6 +577,10 @@ write_links() { # 生成全部节点链接 + base64 订阅
   } >"$LINKS"
   base64 -w0 "$LINKS" >"$SUBFILE"; echo >>"$SUBFILE"
   chmod 600 "$LINKS" "$SUBFILE"
+  # 订阅 HTTP 已开启时同步 www 副本（切免流/改端口后订阅链接内容自动最新）
+  if [ -n "${SUB_TOKEN:-}" ] && [ -d "$GGBOX_DIR/www/$SUB_TOKEN" ]; then
+    cp "$SUBFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sub.txt"
+  fi
 }
 show_links() {
   [ -f "$LINKS" ] || { warn "尚未搭建节点"; return; }
