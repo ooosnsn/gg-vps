@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.4.4"
+VERSION="1.5.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -406,13 +406,14 @@ net_menu() {
 
 # ---------- 5/6. 节点（sing-box） ----------
 # state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
-load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; NODE_FLAG="${NODE_FLAG:-}"; }
+load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; NODE_FLAG="${NODE_FLAG:-}"; ENABLE_SNELL="${ENABLE_SNELL:-0}"; }
 save_state() {
   mkdir -p "$GGBOX_DIR"
   {
     for v in UUID PASSWORD PORT_REALITY PORT_HY2 PORT_TUIC PORT_VMESS PORT_ANYTLS \
              PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI CERT_CN WS_PATH \
              SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
+             PORT_SNELL SNELL_PSK ENABLE_SNELL \
              ARGO_DOMAIN SUB_PORT SUB_TOKEN HY2_HOP TUIC_HOP NODE_FLAG; do
       printf '%s=%q\n' "$v" "${!v:-}"
     done
@@ -430,13 +431,15 @@ init_state() { # 首次生成参数（已有则保留）
   PORT_ANYTLS="${PORT_ANYTLS:-$(rand_port)}"
   PORT_SS="${PORT_SS:-$(rand_port)}"
   PORT_SOCKS="${PORT_SOCKS:-$(rand_port)}"
+  PORT_SNELL="${PORT_SNELL:-$(rand_port)}"
+  SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"   # Snell v6 PSK 要求 12-255 字节
   SNI="${SNI:-www.microsoft.com}"
   SHORT_ID="${SHORT_ID:-$(openssl rand -hex 8 2>/dev/null || rand_str 16)}"
   WS_PATH="${WS_PATH:-/$(rand_str 8)}"
   SS_PASSWORD="${SS_PASSWORD:-$(openssl rand -base64 16 2>/dev/null)}"
   SOCKS_USER="${SOCKS_USER:-gg$(rand_str 4)}"
   SOCKS_PASS="${SOCKS_PASS:-$(rand_str 12)}"
-  ENABLE_ANYTLS="${ENABLE_ANYTLS:-0}"; ENABLE_SS="${ENABLE_SS:-0}"; ENABLE_SOCKS="${ENABLE_SOCKS:-0}"
+  ENABLE_ANYTLS="${ENABLE_ANYTLS:-0}"; ENABLE_SS="${ENABLE_SS:-0}"; ENABLE_SOCKS="${ENABLE_SOCKS:-0}"; ENABLE_SNELL="${ENABLE_SNELL:-0}"
   if [ -z "${REALITY_PRIV:-}" ]; then
     local kp
     kp=$("$GGBOX_BIN" generate reality-keypair) || { err "生成 Reality 密钥失败"; return 1; }
@@ -502,6 +505,9 @@ write_config() { # 按 state 生成 config.json（DNS/路由带 gg 实测修复�
   [ "$ENABLE_SS" = 1 ] && extra="$extra,
     {\"type\":\"shadowsocks\",\"tag\":\"ss-in\",\"listen\":\"::\",\"listen_port\":$PORT_SS,
      \"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"$SS_PASSWORD\"}"
+  [ "$ENABLE_SNELL" = 1 ] && extra="$extra,
+    {\"type\":\"snell\",\"tag\":\"snell-in\",\"listen\":\"::\",\"listen_port\":$PORT_SNELL,
+     \"version\":6,\"psk\":\"$SNELL_PSK\",\"mode\":\"default\"}"
   [ "$ENABLE_SOCKS" = 1 ] && extra="$extra,
     {\"type\":\"socks\",\"tag\":\"socks-in\",\"listen\":\"::\",\"listen_port\":$PORT_SOCKS,
      \"users\":[{\"username\":\"$SOCKS_USER\",\"password\":\"$SOCKS_PASS\"}]}"
@@ -580,6 +586,8 @@ write_links() { # 生成全部节点链接 + base64 订阅
       echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#${fp}gg-AnyTLS"
     [ "$ENABLE_SS" = 1 ] && \
       echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}gg-SS2022"
+    [ "$ENABLE_SNELL" = 1 ] && \
+      echo "snell://$SNELL_PSK@$host:$PORT_SNELL?version=6&mode=default#${fp}gg-Snell-v6"
     [ "$ENABLE_SOCKS" = 1 ] && \
       echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
   } >"$LINKS"
@@ -625,6 +633,7 @@ open_fw_ports() { # ufw 活跃时放行节点端口
     [ "$ENABLE_ANYTLS" = 1 ] && ufw allow "$PORT_ANYTLS/tcp" >/dev/null
     [ "$ENABLE_SS" = 1 ] && { ufw allow "$PORT_SS/tcp" >/dev/null; ufw allow "$PORT_SS/udp" >/dev/null; }
     [ "$ENABLE_SOCKS" = 1 ] && ufw allow "$PORT_SOCKS/tcp" >/dev/null
+    [ "$ENABLE_SNELL" = 1 ] && { ufw allow "$PORT_SNELL/tcp" >/dev/null; ufw allow "$PORT_SNELL/udp" >/dev/null; }
     [ -n "${HY2_HOP:-}" ] && ufw allow "${HY2_HOP/-/:}/udp" >/dev/null
     [ -n "${TUIC_HOP:-}" ] && ufw allow "${TUIC_HOP/-/:}/udp" >/dev/null
     ok "ufw 已放行节点端口"
@@ -633,7 +642,7 @@ open_fw_ports() { # ufw 活跃时放行节点端口
 oracle_warn() {
   load_state
   warn "重要：甲骨文等云厂商还要在控制台「安全列表/防火墙」放行以下端口，否则不通："
-  msg "  TCP: $PORT_REALITY(Reality) $PORT_VMESS(VMess)$([ "$ENABLE_ANYTLS" = 1 ] && echo " $PORT_ANYTLS(AnyTLS)")$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")$([ "$ENABLE_SOCKS" = 1 ] && echo " $PORT_SOCKS(Socks5)")"
+  msg "  TCP: $PORT_REALITY(Reality) $PORT_VMESS(VMess)$([ "$ENABLE_ANYTLS" = 1 ] && echo " $PORT_ANYTLS(AnyTLS)")$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")$([ "$ENABLE_SOCKS" = 1 ] && echo " $PORT_SOCKS(Socks5)")$([ "$ENABLE_SNELL" = 1 ] && echo " $PORT_SNELL(Snell-v6)")"
   msg "  UDP: $PORT_HY2(Hysteria2) $PORT_TUIC(TUIC)$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")"
   [ -n "${HY2_HOP:-}" ] && msg "  UDP 跳跃范围: $HY2_HOP(Hysteria2 端口跳跃，整个范围都要放行)"
   [ -n "${TUIC_HOP:-}" ] && msg "  UDP 跳跃范围: $TUIC_HOP(TUIC 端口跳跃，整个范围都要放行)"
@@ -665,6 +674,7 @@ build_nodes() {
   confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
   confirm "可选加 SS2022？" && ENABLE_SS=1
   confirm "可选加 Socks5？" && ENABLE_SOCKS=1
+  confirm "可选加 Snell v6？（Surge/小火箭新版，TCP，无 SNI 不能免流）" && ENABLE_SNELL=1
   save_state
   apply_nodes || return
   show_links
@@ -676,13 +686,14 @@ node_status() {
   [ -x "$GGBOX_BIN" ] && msg "内核：$("$GGBOX_BIN" version 2>/dev/null | head -1)"
   load_state
   [ -n "${PORT_REALITY:-}" ] && msg "端口 Reality:$PORT_REALITY/tcp HY2:$PORT_HY2/udp TUIC:$PORT_TUIC/udp VMess:$PORT_VMESS/tcp SNI:$SNI"
+  [ "$ENABLE_SNELL" = 1 ] && msg "Snell v6：$PORT_SNELL/tcp（mode=default）"
   [ -n "${HY2_HOP:-}" ] && msg "HY2 端口跳跃：$HY2_HOP -> $PORT_HY2"
   [ -n "${TUIC_HOP:-}" ] && msg "TUIC 端口跳跃：$TUIC_HOP -> $PORT_TUIC"
   has ss && ss -tulnp 2>/dev/null | grep -E 'sing-box|ggbox' | head -10
 }
 change_port() {
   need_root || return; load_state
-  msg "1. Reality  2. Hysteria2  3. TUIC  4. VMess  5. AnyTLS  6. SS2022  7. Socks5"
+  msg "1. Reality  2. Hysteria2  3. TUIC  4. VMess  5. AnyTLS  6. SS2022  7. Socks5  8. Snell"
   local c p old_hy2="$PORT_HY2" old_tuic="$PORT_TUIC"
   read -r -p "改哪个: " c || return
   read -r -p "新端口: " p; valid_port "$p" || { err "端口不合法"; return; }
@@ -693,19 +704,21 @@ change_port() {
   fi
   case "$c" in
     1) PORT_REALITY=$p;; 2) PORT_HY2=$p;; 3) PORT_TUIC=$p;; 4) PORT_VMESS=$p;;
-    5) PORT_ANYTLS=$p;; 6) PORT_SS=$p;; 7) PORT_SOCKS=$p;; *) return;;
+    5) PORT_ANYTLS=$p;; 6) PORT_SS=$p;; 7) PORT_SOCKS=$p;; 8) PORT_SNELL=$p;; *) return;;
   esac
   # HY2/TUIC 改主端口：先删指向旧主端口的跳跃规则，apply_nodes 会按新主端口重下发
   [ "$PORT_HY2" != "$old_hy2" ] && [ -n "${HY2_HOP:-}" ] && hop_clear_port "$old_hy2"
   [ "$PORT_TUIC" != "$old_tuic" ] && [ -n "${TUIC_HOP:-}" ] && hop_clear_port "$old_tuic"
   save_state; apply_nodes && { show_links; oracle_warn; }
 }
-toggle_extra() { # toggle_extra anytls|ss|socks
+toggle_extra() { # toggle_extra anytls|ss|socks|snell
   need_root || return; load_state
   case "$1" in
     anytls) [ "$ENABLE_ANYTLS" = 1 ] && ENABLE_ANYTLS=0 || ENABLE_ANYTLS=1 ;;
     ss)     [ "$ENABLE_SS" = 1 ] && ENABLE_SS=0 || ENABLE_SS=1 ;;
     socks)  [ "$ENABLE_SOCKS" = 1 ] && ENABLE_SOCKS=0 || ENABLE_SOCKS=1 ;;
+    snell)  PORT_SNELL="${PORT_SNELL:-$(rand_port)}"; SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"
+            [ "$ENABLE_SNELL" = 1 ] && ENABLE_SNELL=0 || ENABLE_SNELL=1 ;;
   esac
   save_state; apply_nodes && show_links
 }
@@ -1024,7 +1037,7 @@ node_manage_menu() {
     msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
     msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
     msg "9. 一键免流 SNI（Jetpac/Red Bull）  10. Argo 隧道开关  11. 订阅 HTTP 开关"
-    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  15. 节点国旗  0. 返回"
+    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  15. 节点国旗  16. 增删 Snell v6  0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) show_links ;;
@@ -1034,7 +1047,7 @@ node_manage_menu() {
       5) change_port ;; 6) toggle_extra anytls ;; 7) toggle_extra ss ;;
       8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
       11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
-      14) hop_menu ;; 15) node_flag_menu ;;
+      14) hop_menu ;; 15) node_flag_menu ;; 16) toggle_extra snell ;;
       0) return ;; *) warn "无效选择" ;;
     esac
     pause
