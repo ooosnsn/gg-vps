@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.5.1"
+VERSION="1.5.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -586,9 +586,11 @@ write_links() { # 生成全部节点链接 + base64 订阅
       echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#${fp}gg-AnyTLS"
     [ "$ENABLE_SS" = 1 ] && \
       echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}gg-SS2022"
-    [ "$ENABLE_SNELL" = 1 ] && \
-      # PSK 三处都放：userinfo（Potatso/Surge 格式）+ psk/password 参数（小火箭只认 password=，只放 userinfo 会导入空密码）
-      echo "snell://$SNELL_PSK@$host:$PORT_SNELL?version=6&mode=default&psk=$SNELL_PSK&password=$SNELL_PSK#${fp}gg-Snell-v6"
+    if [ "$ENABLE_SNELL" = 1 ]; then
+      # 小火箭格式（fscarmen 实测写法）：base64("chacha20-ietf-poly1305:PSK@host:port")，明文 PSK@host 导入后密码为空
+      local snell_b64; snell_b64=$(printf 'chacha20-ietf-poly1305:%s@%s:%s' "$SNELL_PSK" "$host" "$PORT_SNELL" | base64 -w0)
+      echo "snell://$snell_b64?version=6&mode=default&reuse=1&udp=1#${fp}gg-Snell-v6"
+    fi
     [ "$ENABLE_SOCKS" = 1 ] && \
       echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
   } >"$LINKS"
