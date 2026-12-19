@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.3.1"
+VERSION="1.4.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -33,6 +33,7 @@ LW_SHORTCUT="${GG_LW_SHORTCUT:-/usr/local/bin/lw}"   # 老王快捷命令（复�
 # sb 入口候选：甬哥/老王都装 /usr/bin/sb 互相覆盖；老王真身在 /etc/sing-box/sb.sh（sb 是指向它的软链）
 SB_CANDIDATES="${GG_SB_PATHS:-/usr/bin/sb /usr/local/bin/sb $HOME/bin/sb $LW_DIR/sb.sh}"
 SERVICE="gg-singbox"
+SYSTEMD_DIR="${GG_SYSTEMD_DIR:-/etc/systemd/system}"  # systemd 单元目录（可覆盖，便于测试）
 CERT_CN="www.bing.com"                          # 自签证书域名默认值（hy2/tuic/anytls 用；免流切换后跟随 SNI 并持久化到 state.env）
 
 # ---------- 基础工具 ----------
@@ -405,14 +406,14 @@ net_menu() {
 
 # ---------- 5/6. 节点（sing-box） ----------
 # state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
-load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; }
+load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; }
 save_state() {
   mkdir -p "$GGBOX_DIR"
   {
     for v in UUID PASSWORD PORT_REALITY PORT_HY2 PORT_TUIC PORT_VMESS PORT_ANYTLS \
              PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI CERT_CN WS_PATH \
              SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
-             ARGO_DOMAIN SUB_PORT SUB_TOKEN; do
+             ARGO_DOMAIN SUB_PORT SUB_TOKEN HY2_HOP TUIC_HOP; do
       printf '%s=%q\n' "$v" "${!v:-}"
     done
   } >"$STATE"
@@ -554,13 +555,14 @@ node_ip() { # 链接里用的服务器地址（优先 v4）
 }
 write_links() { # 生成全部节点链接 + base64 订阅
   load_state
-  local ip host vmess_json pin
+  local ip host vmess_json pin mport=""
   ip=$(node_ip); host="$ip"
   pin=$(cert_fingerprint); [ -n "$pin" ] && pin="&pinSHA256=$pin"
+  [ -n "${HY2_HOP:-}" ] && mport="&mport=$HY2_HOP"   # HY2 端口跳跃范围（TUIC 链接不带 mport，见端口跳跃菜单说明）
   case "$ip" in *:*) host="[$ip]" ;; esac   # IPv6 加括号
   {
     echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#gg-Reality"
-    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin#gg-Hysteria2"
+    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#gg-Hysteria2"
     echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC"
     if [ -n "${ARGO_DOMAIN:-}" ]; then
       vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
@@ -589,8 +591,9 @@ show_links() {
   msg "文件位置：$LINKS / $SUBFILE"
 }
 install_service() {
+  mkdir -p "$SYSTEMD_DIR"
   has systemctl || { warn "无 systemd，手动运行：$GGBOX_BIN run -c $CONF"; return; }
-  cat >/etc/systemd/system/$SERVICE.service <<EOF
+  cat >"$SYSTEMD_DIR/$SERVICE.service" <<EOF
 [Unit]
 Description=gg sing-box
 After=network.target
@@ -616,6 +619,8 @@ open_fw_ports() { # ufw 活跃时放行节点端口
     [ "$ENABLE_ANYTLS" = 1 ] && ufw allow "$PORT_ANYTLS/tcp" >/dev/null
     [ "$ENABLE_SS" = 1 ] && { ufw allow "$PORT_SS/tcp" >/dev/null; ufw allow "$PORT_SS/udp" >/dev/null; }
     [ "$ENABLE_SOCKS" = 1 ] && ufw allow "$PORT_SOCKS/tcp" >/dev/null
+    [ -n "${HY2_HOP:-}" ] && ufw allow "${HY2_HOP/-/:}/udp" >/dev/null
+    [ -n "${TUIC_HOP:-}" ] && ufw allow "${TUIC_HOP/-/:}/udp" >/dev/null
     ok "ufw 已放行节点端口"
   fi
 }
@@ -624,13 +629,21 @@ oracle_warn() {
   warn "重要：甲骨文等云厂商还要在控制台「安全列表/防火墙」放行以下端口，否则不通："
   msg "  TCP: $PORT_REALITY(Reality) $PORT_VMESS(VMess)$([ "$ENABLE_ANYTLS" = 1 ] && echo " $PORT_ANYTLS(AnyTLS)")$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")$([ "$ENABLE_SOCKS" = 1 ] && echo " $PORT_SOCKS(Socks5)")"
   msg "  UDP: $PORT_HY2(Hysteria2) $PORT_TUIC(TUIC)$([ "$ENABLE_SS" = 1 ] && echo " $PORT_SS(SS2022)")"
+  [ -n "${HY2_HOP:-}" ] && msg "  UDP 跳跃范围: $HY2_HOP(Hysteria2 端口跳跃，整个范围都要放行)"
+  [ -n "${TUIC_HOP:-}" ] && msg "  UDP 跳跃范围: $TUIC_HOP(TUIC 端口跳跃，整个范围都要放行)"
   msg "  TUIC/HY2 是 UDP，只放 TCP 的话这两个协议用不了。"
 }
+HOP_LAST_OK=1
 apply_nodes() { # 重新生成配置+链接并重启服务
   gen_cert && write_config && write_links
   "$GGBOX_BIN" check -c "$CONF" || { err "配置校验失败，未重启"; return 1; }
   open_fw_ports
   install_service
+  load_state
+  HOP_LAST_OK=1
+  if [ -n "${HY2_HOP:-}" ] || [ -n "${TUIC_HOP:-}" ]; then
+    hop_apply_all || { HOP_LAST_OK=0; err "端口跳跃规则下发失败（节点本身已启动，跳跃暂不生效）"; }
+  fi
 }
 build_nodes() {
   need_root || return
@@ -657,17 +670,28 @@ node_status() {
   [ -x "$GGBOX_BIN" ] && msg "内核：$("$GGBOX_BIN" version 2>/dev/null | head -1)"
   load_state
   [ -n "${PORT_REALITY:-}" ] && msg "端口 Reality:$PORT_REALITY/tcp HY2:$PORT_HY2/udp TUIC:$PORT_TUIC/udp VMess:$PORT_VMESS/tcp SNI:$SNI"
+  [ -n "${HY2_HOP:-}" ] && msg "HY2 端口跳跃：$HY2_HOP -> $PORT_HY2"
+  [ -n "${TUIC_HOP:-}" ] && msg "TUIC 端口跳跃：$TUIC_HOP -> $PORT_TUIC"
   has ss && ss -tulnp 2>/dev/null | grep -E 'sing-box|ggbox' | head -10
 }
 change_port() {
   need_root || return; load_state
   msg "1. Reality  2. Hysteria2  3. TUIC  4. VMess  5. AnyTLS  6. SS2022  7. Socks5"
-  local c p; read -r -p "改哪个: " c || return
+  local c p old_hy2="$PORT_HY2" old_tuic="$PORT_TUIC"
+  read -r -p "改哪个: " c || return
   read -r -p "新端口: " p; valid_port "$p" || { err "端口不合法"; return; }
+  # 新端口不能落进已开启的跳跃范围（会被 DNAT 截走）
+  if { [ -n "${HY2_HOP:-}" ] && hop_in_range "$p" "$HY2_HOP"; } || \
+     { [ -n "${TUIC_HOP:-}" ] && hop_in_range "$p" "$TUIC_HOP"; }; then
+    err "新端口 $p 在已开启的端口跳跃范围内，先改跳跃范围或换个端口"; return
+  fi
   case "$c" in
     1) PORT_REALITY=$p;; 2) PORT_HY2=$p;; 3) PORT_TUIC=$p;; 4) PORT_VMESS=$p;;
     5) PORT_ANYTLS=$p;; 6) PORT_SS=$p;; 7) PORT_SOCKS=$p;; *) return;;
   esac
+  # HY2/TUIC 改主端口：先删指向旧主端口的跳跃规则，apply_nodes 会按新主端口重下发
+  [ "$PORT_HY2" != "$old_hy2" ] && [ -n "${HY2_HOP:-}" ] && hop_clear_port "$old_hy2"
+  [ "$PORT_TUIC" != "$old_tuic" ] && [ -n "${TUIC_HOP:-}" ] && hop_clear_port "$old_tuic"
   save_state; apply_nodes && { show_links; oracle_warn; }
 }
 toggle_extra() { # toggle_extra anytls|ss|socks
@@ -727,9 +751,13 @@ uninstall_nodes() {
   warn "卸载节点将停止服务并删除 $GGBOX_DIR（会先备份配置）"
   confirm "确认卸载？" || return
   backup_nodes
+  load_state   # 卸载前清掉端口跳跃规则与开机服务，别留孤儿 DNAT
+  [ -n "${HY2_HOP:-}" ] && hop_clear_port "$PORT_HY2"
+  [ -n "${TUIC_HOP:-}" ] && hop_clear_port "$PORT_TUIC"
+  HY2_HOP=""; TUIC_HOP=""; hop_service_sync
   systemctl disable --now "$SERVICE" 2>/dev/null
   systemctl disable --now gg-argo gg-sub 2>/dev/null
-  rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/gg-argo.service /etc/systemd/system/gg-sub.service
+  rm -f "$SYSTEMD_DIR/$SERVICE.service" "$SYSTEMD_DIR/gg-argo.service" "$SYSTEMD_DIR/gg-sub.service"
   systemctl daemon-reload 2>/dev/null
   rm -rf "$GGBOX_DIR"
   ok "节点已卸载，备份在 $BACKUP_DIR"
@@ -750,7 +778,7 @@ argo_toggle() { # VMess-WS + cloudflared 快速隧道（免域名）
       || { err "cloudflared 下载失败"; return; }
     chmod +x "$GGBOX_DIR/bin/cloudflared"
   fi
-  cat >/etc/systemd/system/gg-argo.service <<EOF
+  cat >"$SYSTEMD_DIR/gg-argo.service" <<EOF
 [Unit]
 Description=gg Argo tunnel
 After=network.target $SERVICE.service
@@ -786,7 +814,7 @@ sub_server_toggle() { # 订阅 HTTP 服务：随机 token 路径
   save_state
   mkdir -p "$GGBOX_DIR/www/$SUB_TOKEN"
   cp "$SUBFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sub.txt"
-  cat >/etc/systemd/system/gg-sub.service <<EOF
+  cat >"$SYSTEMD_DIR/gg-sub.service" <<EOF
 [Unit]
 Description=gg subscription http
 After=network.target
@@ -801,13 +829,168 @@ EOF
   ok "订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sub.txt"
   warn "明文 HTTP + 随机 token，链接别外传；云厂商安全列表需放行 TCP $SUB_PORT"
 }
+
+# ---------- 端口跳跃（HY2/TUIC） ----------
+# 原理：iptables/ip6tables nat PREROUTING 把 UDP 端口范围 DNAT 到协议主端口，
+# 客户端在范围内跳端口，服务端只监听主端口。HY2 链接带 mport 客户端自动跳；
+# TUIC 链接不带 mport（与甬哥做法一致），靠多端口复用，客户端手动用范围内端口。
+hop_in_range() { # hop_in_range 端口 起始-结束
+  local lo="${2%%-*}" hi="${2##*-}"
+  [ "$1" -ge "$lo" ] 2>/dev/null && [ "$1" -le "$hi" ] 2>/dev/null
+}
+hop_validate() { # hop_validate 范围 hy2|tuic —— 校验格式/边界/重叠
+  local range="$1" proto="$2" lo hi p other
+  case "$range" in
+    *[!0-9-]*|*-*'-'*|'') err "范围格式不对，应为 起始-结束，如 40000-41000"; return 1 ;;
+  esac
+  lo="${range%%-*}"; hi="${range##*-}"
+  [ -n "$lo" ] && [ -n "$hi" ] || { err "范围格式不对，应为 起始-结束，如 40000-41000"; return 1; }
+  [ "$lo" -ge 1000 ] && [ "$hi" -le 65535 ] || { err "范围须在 1000-65535 内"; return 1; }
+  [ "$lo" -lt "$hi" ] || { err "起始端口必须小于结束端口"; return 1; }
+  [ $((hi - lo)) -le 10000 ] || { err "范围太大（最多 10000 个端口）"; return 1; }
+  load_state
+  for p in "$PORT_REALITY" "$PORT_HY2" "$PORT_TUIC" "$PORT_VMESS" "$PORT_ANYTLS" "$PORT_SS" "$PORT_SOCKS"; do
+    if [ -n "$p" ] && hop_in_range "$p" "$range"; then
+      err "范围 $range 与本脚本协议端口 $p 重叠，换个范围"; return 1
+    fi
+  done
+  other=""; [ "$proto" = hy2 ] && other="${TUIC_HOP:-}" || other="${HY2_HOP:-}"
+  if [ -n "$other" ]; then
+    local olo="${other%%-*}" ohi="${other##*-}"
+    if [ "$lo" -le "$ohi" ] && [ "$olo" -le "$hi" ]; then
+      err "范围 $range 与另一协议已开启的跳跃范围 $other 重叠"; return 1
+    fi
+  fi
+}
+hop_clear_port() { # 删除指向某主端口的 UDP DNAT 跳跃规则（v4+v6，只动自己的，不 flush 别人的）
+  local port="$1" cmd ranges r
+  for cmd in iptables ip6tables; do
+    has "$cmd" || continue
+    ranges=$("$cmd" -t nat -S PREROUTING 2>/dev/null | awk -v p=":$port" \
+      '$0 ~ /-j DNAT/ && $NF == p { for (i=1;i<=NF;i++) if ($i == "--dport") print $(i+1) }')
+    for r in $ranges; do
+      while "$cmd" -t nat -D PREROUTING -p udp --dport "$r" -j DNAT --to-destination ":$port" 2>/dev/null; do :; done
+    done
+  done
+}
+hop_add_rule() { # hop_add_rule iptables|ip6tables 范围 主端口（幂等：已存在不重复加）
+  local cmd="$1" range="$2" port="$3" dport="${2/-/:}"
+  "$cmd" -t nat -C PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port" 2>/dev/null && return 0
+  "$cmd" -t nat -A PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port"
+}
+hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端口的旧规则再加，重复执行不堆积
+  load_state
+  has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
+  iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），端口跳跃无法下发"; return 1; }
+  local rc=0 proto range port
+  for proto in hy2 tuic; do
+    if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; port="$PORT_HY2"; else range="${TUIC_HOP:-}"; port="$PORT_TUIC"; fi
+    [ -n "$port" ] || continue
+    hop_clear_port "$port"
+    [ -n "$range" ] || continue
+    if hop_in_range "$port" "$range"; then err "$proto 主端口 $port 落在跳跃范围 $range 内，跳过下发"; rc=1; continue; fi
+    hop_add_rule iptables "$range" "$port" || { err "$proto 跳跃规则下发失败（iptables）"; rc=1; }
+    if has ip6tables; then
+      hop_add_rule ip6tables "$range" "$port" || { err "$proto 跳跃规则下发失败（ip6tables）"; rc=1; }
+    fi
+  done
+  return $rc
+}
+hop_service_sync() { # 开机持久化：有跳跃写 gg-hop.service 并 enable，都关则 disable 并删单元
+  if [ -n "${HY2_HOP:-}" ] || [ -n "${TUIC_HOP:-}" ]; then
+    has systemctl || { err "未找到 systemctl，无法设置开机自动恢复跳跃规则"; return 1; }
+    install_shortcut
+    mkdir -p "$SYSTEMD_DIR"
+    cat >"$SYSTEMD_DIR/gg-hop.service" <<EOF
+[Unit]
+Description=gg HY2/TUIC port hopping rules
+After=network.target
+[Service]
+Type=oneshot
+ExecStart=${GG_SHORTCUT_PATH:-/usr/local/bin/gg} hop-apply
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable gg-hop >/dev/null 2>&1 || { err "gg-hop 服务 enable 失败"; return 1; }
+  else
+    has systemctl && systemctl disable gg-hop >/dev/null 2>&1
+    rm -f "$SYSTEMD_DIR/gg-hop.service"
+    has systemctl && systemctl daemon-reload
+  fi
+}
+hop_precheck() { # 开启前检查环境，不满足明确报错、不假装成功
+  has iptables || { err "未找到 iptables，请先安装（apt install iptables）再开端口跳跃"; return 1; }
+  iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），无法开端口跳跃"; return 1; }
+  has systemctl || { err "未找到 systemctl，无法保证开机恢复跳跃规则，不开启"; return 1; }
+}
+hop_set() { # hop_set hy2|tuic —— 开启/修改跳跃范围
+  need_root || return; load_state
+  local proto="$1" name def range old
+  if [ "$proto" = hy2 ]; then name="Hysteria2"; def="40000-41000"; old="${HY2_HOP:-}";
+  else name="TUIC"; def="41001-42000"; old="${TUIC_HOP:-}"; fi
+  read -r -p "$name 跳跃范围 起始-结束（回车默认 $def）: " range || return
+  range=$(printf '%s' "${range:-$def}" | tr -d ' ')
+  hop_validate "$range" "$proto" || return
+  hop_precheck || return
+  if [ "$proto" = hy2 ]; then HY2_HOP="$range"; else TUIC_HOP="$range"; fi
+  save_state; apply_nodes
+  if [ "$HOP_LAST_OK" != 1 ] || ! hop_service_sync; then
+    err "$name 端口跳跃开启失败，已回滚到之前状态"
+    if [ "$proto" = hy2 ]; then HY2_HOP="$old"; else TUIC_HOP="$old"; fi
+    save_state; apply_nodes; hop_service_sync
+    return 1
+  fi
+  ok "$name 端口跳跃已开启：$range -> 主端口 $([ "$proto" = hy2 ] && echo "$PORT_HY2" || echo "$PORT_TUIC")（开机自动恢复）"
+  warn "云厂商安全列表/防火墙必须放行整个 UDP 范围 $range，否则跳跃端口不通"
+  if [ "$proto" = hy2 ]; then
+    msg "HY2 链接已带 mport=$range，客户端更新订阅后自动跳端口"
+  else
+    msg "TUIC 链接不带 mport：客户端需手动把端口改到 $range 内任意端口，或用支持多端口的客户端配置"
+  fi
+  show_links
+}
+hop_unset() { # hop_unset hy2|tuic —— 关闭跳跃
+  need_root || return; load_state
+  local proto="$1" name port cur
+  if [ "$proto" = hy2 ]; then name="Hysteria2"; port="$PORT_HY2"; cur="${HY2_HOP:-}";
+  else name="TUIC"; port="$PORT_TUIC"; cur="${TUIC_HOP:-}"; fi
+  [ -n "$cur" ] || { msg "$name 端口跳跃本来就没开"; return; }
+  hop_clear_port "$port"
+  if [ "$proto" = hy2 ]; then HY2_HOP=""; else TUIC_HOP=""; fi
+  save_state; apply_nodes; hop_service_sync
+  ok "$name 端口跳跃已关闭，规则已删除，链接/订阅已更新"
+}
+hop_menu() {
+  need_root || return
+  while :; do
+    load_state
+    title "端口跳跃（HY2/TUIC）"
+    msg "原理：UDP 端口范围 DNAT 到主端口，客户端在范围内跳端口，抗封锁/绕 QoS。"
+    msg "Hysteria2 主端口 $PORT_HY2/udp，跳跃：${HY2_HOP:-未开启}"
+    msg "TUIC      主端口 $PORT_TUIC/udp，跳跃：${TUIC_HOP:-未开启}"
+    msg "说明：HY2 链接带 mport 客户端自动跳；TUIC 链接不带 mport，需手动用范围内端口。"
+    msg "1. 开启/修改 HY2 跳跃  2. 开启/修改 TUIC 跳跃"
+    msg "3. 关闭 HY2 跳跃       4. 关闭 TUIC 跳跃"
+    msg "0. 返回"
+    local c; read -r -p "选择: " c || return
+    case "$c" in
+      1) hop_set hy2 ;; 2) hop_set tuic ;;
+      3) hop_unset hy2 ;; 4) hop_unset tuic ;;
+      0) return ;; *) warn "无效选择" ;;
+    esac
+    pause
+  done
+}
+
 node_manage_menu() {
   while :; do
     title "节点管理"; node_status
     msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
     msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
     msg "9. 一键免流 SNI（Jetpac/Red Bull）  10. Argo 隧道开关  11. 订阅 HTTP 开关"
-    msg "12. 更新内核  13. 卸载节点  0. 返回"
+    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) show_links ;;
@@ -817,6 +1000,7 @@ node_manage_menu() {
       5) change_port ;; 6) toggle_extra anytls ;; 7) toggle_extra ss ;;
       8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
       11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
+      14) hop_menu ;;
       0) return ;; *) warn "无效选择" ;;
     esac
     pause
@@ -1264,6 +1448,8 @@ case "${1:-menu}" in
   restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
   dd) dd_menu ;;
   yg) yg_menu ;;
+  hop-apply) # 隐藏命令：gg-hop.service 开机重新下发端口跳跃规则
+    need_root && load_state && hop_apply_all ;;
   update) self_update ;;
   genconfig) # 离线生成：不装服务、不改系统
     init_state && gen_cert && write_config && write_links \
