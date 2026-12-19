@@ -4,10 +4,12 @@
 #               老王 eooce/Sing-box（MIT，sing-box 多协议节点思路）。
 # 本脚本为原创实现，未复制上述项目代码，不使用其名称/logo 作为品牌。
 # 无任何统计上报/遥测。破坏性操作均二次确认，改系统文件前自动备份。
-# 用法：gg（菜单）| gg info | gg nodes | gg restart | gg help
+# 用法：gg（菜单）| gg info | gg nodes | gg restart | gg dd | gg help
+# DD 重装为菜单壳，调用上游开源脚本（下载后运行，不嵌入其代码）：
+#   bin456789/reinstall（GPL-3.0）、leitbogioro/Tools InstallNET.sh，感谢两位作者。
 set -u
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -16,6 +18,10 @@ LINKS="$GGBOX_DIR/links.txt"
 SUBFILE="$GGBOX_DIR/sub.txt"
 CERT_DIR="$GGBOX_DIR/cert"
 BACKUP_DIR="${GG_BACKUP_DIR:-/root/ggbox-backups}"
+if [ "$GGBOX_DIR" != "/etc/ggbox" ]; then DD_DIR="${GG_DD_DIR:-$GGBOX_DIR/dd}"
+else DD_DIR="${GG_DD_DIR:-/root/ggbox-dd}"; fi   # DD 上游脚本下载目录
+DD_REINSTALL_URL="https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh"
+DD_INSTALLNET_URL="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/InstallNET.sh"
 SERVICE="gg-singbox"
 CERT_CN="www.bing.com"                          # 自签证书域名（hy2/tuic/anytls 用）
 
@@ -798,6 +804,193 @@ backup_menu() {
   done
 }
 
+# ---------- 8. 一键 DD 重装系统 ----------
+# 菜单壳：下载上游脚本后运行，不嵌入上游代码，无统计上报。
+# Linux/自定义DD/救援/netboot/Win7/Win11 ARM 走 bin456789/reinstall；
+# Alpine 与主流 Windows 走 leitbogioro InstallNET.sh（与 kejilion 分工一致）。
+DD_NAME=""; DD_BACKEND=""; DD_KIND=""; DD_ARGS=()
+
+dd_header() {
+  title "一键 DD 重装系统"
+  printf '%s⚠ 警告：重装会清空整块硬盘全部数据！预计约 15 分钟，期间机器失联。%s\n' "$C_R" "$C_0"
+  printf '%s⚠ 务必提前备份重要数据；装错/断电可能导致机器无法启动，需控制台救援。%s\n' "$C_R" "$C_0"
+  printf '%s⚠ 甲骨文 ARM/UEFI 机器慎用 Windows；OpenVZ/LXC 容器不支持 DD。%s\n' "$C_R" "$C_0"
+  local os="未知"
+  [ -r /etc/os-release ] && os=$(. /etc/os-release; echo "${PRETTY_NAME:-$NAME}")
+  msg "当前机器：主机名 $(hostname) | 系统 $os ($(uname -m)) | 公网 IPv4 $(public_ip 4)"
+  warn "请确认上面就是你要重装的那台机器，别装错！"
+  msg "感谢上游作者：bin456789 https://github.com/bin456789/reinstall"
+  msg "              leitbogioro https://github.com/leitbogioro/Tools"
+}
+
+dd_select() { # dd_select 编号 -> 填 DD_NAME/DD_BACKEND/DD_KIND/DD_ARGS，返回1=无效/返回
+  DD_ARGS=()
+  case "$1" in
+    1)  DD_NAME="Debian 13";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(debian 13) ;;
+    2)  DD_NAME="Debian 12";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(debian 12) ;;
+    3)  DD_NAME="Debian 11";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(debian 11) ;;
+    4)  DD_NAME="Debian 10";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(debian 10) ;;
+    11) DD_NAME="Ubuntu 26.04";     DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(ubuntu 26.04) ;;
+    12) DD_NAME="Ubuntu 24.04";     DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(ubuntu 24.04) ;;
+    13) DD_NAME="Ubuntu 22.04";     DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(ubuntu 22.04) ;;
+    14) DD_NAME="Ubuntu 20.04";     DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(ubuntu 20.04) ;;
+    21) DD_NAME="Rocky Linux 10";   DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(rocky) ;;
+    22) DD_NAME="Rocky Linux 9";    DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(rocky 9) ;;
+    23) DD_NAME="AlmaLinux 10";     DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(almalinux) ;;
+    24) DD_NAME="AlmaLinux 9";      DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(almalinux 9) ;;
+    25) DD_NAME="Oracle Linux 10";  DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(oracle) ;;
+    26) DD_NAME="Oracle Linux 9";   DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(oracle 9) ;;
+    27) DD_NAME="Fedora 44";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(fedora 44) ;;
+    28) DD_NAME="Fedora 43";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(fedora 43) ;;
+    29) DD_NAME="CentOS 10";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(centos 10) ;;
+    30) DD_NAME="CentOS 9";         DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(centos 9) ;;
+    31) DD_NAME="Alpine Linux";     DD_BACKEND=installnet; DD_KIND=alpine; DD_ARGS=(-alpine) ;;
+    32) DD_NAME="Arch Linux";       DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(arch) ;;
+    33) DD_NAME="Kali Linux";       DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(kali) ;;
+    34) DD_NAME="openEuler";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(openeuler) ;;
+    35) DD_NAME="openSUSE Tumbleweed"; DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(opensuse) ;;
+    36) DD_NAME="fnOS 飞牛";        DD_BACKEND=reinstall; DD_KIND=linux; DD_ARGS=(fnos) ;;
+    41) DD_NAME="Windows 11";       DD_BACKEND=installnet; DD_KIND=windows; DD_ARGS=(-windows 11 -lang cn) ;;
+    42) DD_NAME="Windows 10";       DD_BACKEND=installnet; DD_KIND=windows; DD_ARGS=(-windows 10 -lang cn) ;;
+    43) DD_NAME="Windows 7";        DD_BACKEND=reinstall; DD_KIND=windows
+        DD_ARGS=(windows --iso="https://archive.org/download/en_windows_7_professional_with_sp1_x64_dvd_u_676939_201906/en_windows_7_professional_with_sp1_x64_dvd_u_676939.iso" --image-name="windows 7 professional") ;;
+    44) DD_NAME="Windows Server 2025"; DD_BACKEND=installnet; DD_KIND=windows; DD_ARGS=(-windows 2025 -lang cn) ;;
+    45) DD_NAME="Windows Server 2022"; DD_BACKEND=installnet; DD_KIND=windows; DD_ARGS=(-windows 2022 -lang cn) ;;
+    46) DD_NAME="Windows Server 2019"; DD_BACKEND=installnet; DD_KIND=windows; DD_ARGS=(-windows 2019 -lang cn) ;;
+    47) DD_NAME="Windows 11 ARM";   DD_BACKEND=reinstall; DD_KIND=windows
+        DD_ARGS=(dd --img https://r2.hotdog.eu.org/win11-arm-with-pagefile-15g.xz) ;;
+    48) DD_NAME="自定义 DD 镜像";   DD_BACKEND=reinstall; DD_KIND=custom; DD_ARGS=(dd) ;;
+    49) DD_NAME="Alpine 救援系统";  DD_BACKEND=reinstall; DD_KIND=rescue; DD_ARGS=(alpine --hold=1) ;;
+    50) DD_NAME="netboot.xyz";      DD_BACKEND=reinstall; DD_KIND=netboot; DD_ARGS=(netboot.xyz) ;;
+    *) return 1 ;;
+  esac
+}
+
+dd_default_cred() { # 显示上游默认账号密码（公开默认值，装完必须改）
+  case "$DD_BACKEND:$DD_KIND" in
+    reinstall:linux|reinstall:rescue|reinstall:netboot|reinstall:custom)
+      msg "重装后默认：用户 root，密码 123@@@（除非下面自设），SSH 端口 22" ;;
+    reinstall:windows)
+      msg "重装后默认：用户 Administrator，密码 123@@@，远程桌面端口 3389" ;;
+    installnet:alpine)
+      msg "重装后默认：用户 root，密码 LeitboGi0ro，SSH 端口 22" ;;
+    installnet:windows)
+      msg "重装后默认：用户 Administrator，密码 Teddysun.com，远程桌面端口 3389" ;;
+  esac
+  printf '%s⚠ 默认密码是公开的，装完第一时间改密码，防止被扫爆破！%s\n' "$C_R" "$C_0"
+}
+
+dd_run() { # 已选好系统后：收集参数 -> 打印命令 -> 双重确认 -> 下载 -> 运行 -> 倒计时重启
+  local script url display arg pw="" ssh_port="" img=""
+  if [ "$DD_BACKEND" = reinstall ]; then script="reinstall.sh"; url="$DD_REINSTALL_URL"
+  else script="InstallNET.sh"; url="$DD_INSTALLNET_URL"; fi
+
+  title "重装为 $DD_NAME"
+  dd_default_cred
+
+  if [ "$DD_KIND" = custom ]; then
+    read -r -p "输入 DD 镜像 URL（img/xz/gz 直链）: " img || return
+    case "$img" in http://*|https://*) ;; *) err "镜像 URL 不合法，已取消"; return ;; esac
+    DD_ARGS+=(--img "$img")
+  fi
+
+  if [ "$DD_BACKEND" = reinstall ] && [ "$DD_KIND" = linux ]; then
+    read -r -s -p "设置 root 密码（回车=默认 123@@@，输入不显示）: " pw; echo
+    if [ -z "$pw" ]; then
+      printf '%s⚠ 使用默认密码 123@@@，装完立刻用 passwd 改掉！%s\n' "$C_R" "$C_0"
+    else
+      DD_ARGS+=(--password "$pw")
+    fi
+    read -r -p "SSH 端口（回车=22）: " ssh_port || ssh_port=""
+    ssh_port="${ssh_port:-22}"
+    valid_port "$ssh_port" || { err "SSH 端口不合法，已取消"; return; }
+    if [ "$ssh_port" != 22 ]; then
+      DD_ARGS+=(--ssh-port "$ssh_port")
+      warn "记得先在云厂商控制台安全列表放行 TCP $ssh_port，否则装完连不上！"
+    fi
+    msg "静态 IP 机器装 Debian/Ubuntu/RHEL 系必须加 --ci（把当前网络配置带进新系统）；"
+    msg "DHCP 自动获取 IP 的机器（如甲骨文默认）不要加。"
+    if confirm "这台是静态 IP，需要加 --ci？"; then DD_ARGS+=(--ci); fi
+  fi
+
+  display="bash $script"
+  for arg in "${DD_ARGS[@]}"; do
+    if [ -n "$pw" ] && [ "$arg" = "$pw" ]; then display="$display ******"
+    else display="$display $arg"; fi
+  done
+  title "即将执行（下载自 $url）"
+  msg "$display"
+  warn "执行后整盘数据将被清空，无法撤销！"
+  local ans
+  read -r -p "确认重装请输入大写 DD（其他任意输入=取消）: " ans || ans=""
+  if [ "$ans" != "DD" ]; then msg "已取消，未下载、未运行任何脚本。"; return; fi
+  if ! confirm "最后确认：真的要把这台机器重装成 $DD_NAME？"; then
+    msg "已取消，未下载、未运行任何脚本。"; return
+  fi
+
+  need_root || return
+  has curl || { err "需要 curl，请先装常用工具"; return; }
+  mkdir -p "$DD_DIR" || { err "无法创建 $DD_DIR"; return; }
+  msg "下载上游脚本到 $DD_DIR/$script ..."
+  if ! curl -fsSL --max-time 60 -o "$DD_DIR/$script" "$url" || [ ! -s "$DD_DIR/$script" ]; then
+    err "下载失败或文件为空，已中止，未运行。检查网络后重试。"
+    rm -f "$DD_DIR/$script"; return
+  fi
+  head -1 "$DD_DIR/$script" | grep -q 'sh' || { err "下载内容不像 shell 脚本，已中止"; rm -f "$DD_DIR/$script"; return; }
+  ok "下载完成，开始运行上游脚本（过程中按它的提示操作）..."
+  local rc=0
+  ( cd "$DD_DIR" && bash "$script" "${DD_ARGS[@]}" ) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    err "上游脚本退出码 $rc，未重启。请看上方报错，修正后再试。"
+    return
+  fi
+  ok "上游脚本执行成功，重启后进入安装（约 15 分钟，期间失联）。"
+  msg "10 秒后重启，按 Ctrl+C 可取消重启（取消后需手动 reboot 才会开始安装）..."
+  local i cancelled=0
+  trap 'cancelled=1' INT
+  for i in 10 9 8 7 6 5 4 3 2 1; do
+    [ "$cancelled" = 1 ] && break
+    printf '\r%s 秒后重启... ' "$i"; sleep 1
+  done
+  trap - INT
+  if [ "$cancelled" = 1 ]; then msg "已取消重启，手动执行 reboot 开始安装。"; return; fi
+  echo; reboot
+}
+
+dd_menu() {
+  while :; do
+    dd_header
+    msg "------------------------"
+    msg "1. Debian 13            2. Debian 12"
+    msg "3. Debian 11            4. Debian 10"
+    msg "------------------------"
+    msg "11. Ubuntu 26.04        12. Ubuntu 24.04"
+    msg "13. Ubuntu 22.04        14. Ubuntu 20.04"
+    msg "------------------------"
+    msg "21. Rocky Linux 10      22. Rocky Linux 9"
+    msg "23. AlmaLinux 10        24. AlmaLinux 9"
+    msg "25. Oracle Linux 10     26. Oracle Linux 9"
+    msg "27. Fedora 44           28. Fedora 43"
+    msg "29. CentOS 10           30. CentOS 9"
+    msg "------------------------"
+    msg "31. Alpine Linux        32. Arch Linux"
+    msg "33. Kali Linux          34. openEuler"
+    msg "35. openSUSE Tumbleweed 36. fnOS 飞牛"
+    msg "------------------------"
+    msg "41. Windows 11          42. Windows 10"
+    msg "43. Windows 7           44. Windows Server 2025"
+    msg "45. Windows Server 2022 46. Windows Server 2019"
+    msg "47. Windows 11 ARM"
+    msg "------------------------"
+    msg "48. 自定义 DD 镜像      49. Alpine 救援系统"
+    msg "50. netboot.xyz         0. 返回"
+    local c; read -r -p "请选择要重装的系统: " c || return
+    [ "$c" = 0 ] && return
+    if dd_select "$c"; then dd_run; else warn "无效选择"; fi
+    pause
+  done
+}
+
 # ---------- 入口 ----------
 install_shortcut() {
   [ "$(id -u)" -eq 0 ] || return 0
@@ -812,11 +1005,12 @@ main_menu() {
   while :; do
     title "gg VPS 工具箱 v$VERSION"
     msg "1. 系统概览  2. 系统调教  3. Docker 管理  4. 网络测试"
-    msg "5. 节点搭建  6. 节点管理  7. 备份与恢复   0. 退出"
+    msg "5. 节点搭建  6. 节点管理  7. 备份与恢复   8. 一键DD重装系统"
+    msg "0. 退出"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
-      5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;;
+      5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;; 8) dd_menu ;;
       0) msg "拜拜"; return ;; *) warn "无效选择" ;;
     esac
     pause
@@ -830,6 +1024,7 @@ gg-vps.sh v$VERSION —— VPS 调教 + sing-box 节点搭建（原创实现，�
   gg info       系统概览（只读，不需 root）
   gg nodes      查看节点链接与订阅
   gg restart    重启节点服务
+  gg dd         一键 DD 重装系统（清空整盘！菜单内双重确认）
   gg genconfig  按当前/默认参数生成 config.json 与链接到 \$GGBOX_DIR（测试/离线用）
   gg help       本帮助
 环境变量: GGBOX_DIR 节点目录(默认 /etc/ggbox)  GGBOX_BIN sing-box 内核路径
@@ -840,6 +1035,7 @@ case "${1:-menu}" in
   info) sys_info ;;
   nodes) show_links ;;
   restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
+  dd) dd_menu ;;
   genconfig) # 离线生成：不装服务、不改系统
     init_state && gen_cert && write_config && write_links \
       && ok "已生成 $CONF 与 $LINKS" && show_links ;;
