@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.4.3"
+VERSION="1.4.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -406,14 +406,14 @@ net_menu() {
 
 # ---------- 5/6. 节点（sing-box） ----------
 # state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
-load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; }
+load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; NODE_FLAG="${NODE_FLAG:-}"; }
 save_state() {
   mkdir -p "$GGBOX_DIR"
   {
     for v in UUID PASSWORD PORT_REALITY PORT_HY2 PORT_TUIC PORT_VMESS PORT_ANYTLS \
              PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI CERT_CN WS_PATH \
              SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
-             ARGO_DOMAIN SUB_PORT SUB_TOKEN HY2_HOP TUIC_HOP; do
+             ARGO_DOMAIN SUB_PORT SUB_TOKEN HY2_HOP TUIC_HOP NODE_FLAG; do
       printf '%s=%q\n' "$v" "${!v:-}"
     done
   } >"$STATE"
@@ -555,31 +555,33 @@ node_ip() { # 链接里用的服务器地址（优先 v4）
 }
 write_links() { # 生成全部节点链接 + base64 订阅
   load_state
-  local ip host vmess_json pin mport=""
+  local ip host vmess_json pin mport="" fp="" pp=""
+  # 节点名国旗前缀（手动指定，纠正小火箭等客户端按 IP 库误判国旗，如澳洲机显示台湾）
+  [ -n "${NODE_FLAG:-}" ] && { fp="${NODE_FLAG}%20"; pp="${NODE_FLAG} "; }
   ip=$(node_ip); host="$ip"
   pin=$(cert_fingerprint); [ -n "$pin" ] && pin="&pinSHA256=$pin"
   [ -n "${HY2_HOP:-}" ] && mport="&mport=$HY2_HOP"   # HY2 端口跳跃范围（TUIC 链接不带 mport，见端口跳跃菜单说明）
   case "$ip" in *:*) host="[$ip]" ;; esac   # IPv6 加括号
   {
-    echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#gg-Reality"
-    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#gg-Hysteria2"
-    echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC"
+    echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#${fp}gg-Reality"
+    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#${fp}gg-Hysteria2"
+    echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}gg-TUIC"
     # TUIC 链接无 mport 字段：跳跃开启时额外生成一个范围内端口的节点，客户端直接选它
     if [ -n "${TUIC_HOP:-}" ]; then
-      echo "tuic://$UUID:$PASSWORD@$host:${TUIC_HOP%%-*}?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#gg-TUIC-跳跃${TUIC_HOP}"
+      echo "tuic://$UUID:$PASSWORD@$host:${TUIC_HOP%%-*}?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}gg-TUIC-跳跃${TUIC_HOP}"
     fi
     if [ -n "${ARGO_DOMAIN:-}" ]; then
-      vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
+      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
     else
-      vmess_json="{\"v\":\"2\",\"ps\":\"gg-VMess-WS\",\"add\":\"$ip\",\"port\":\"$PORT_VMESS\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"\",\"path\":\"$WS_PATH\",\"tls\":\"\",\"sni\":\"\"}"
+      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}gg-VMess-WS\",\"add\":\"$ip\",\"port\":\"$PORT_VMESS\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"\",\"path\":\"$WS_PATH\",\"tls\":\"\",\"sni\":\"\"}"
     fi
     echo "vmess://$(printf '%s' "$vmess_json" | base64 -w0)"
     [ "$ENABLE_ANYTLS" = 1 ] && \
-      echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#gg-AnyTLS"
+      echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#${fp}gg-AnyTLS"
     [ "$ENABLE_SS" = 1 ] && \
-      echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#gg-SS2022"
+      echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}gg-SS2022"
     [ "$ENABLE_SOCKS" = 1 ] && \
-      echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#gg-Socks5"
+      echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
   } >"$LINKS"
   base64 -w0 "$LINKS" >"$SUBFILE"; echo >>"$SUBFILE"
   chmod 600 "$LINKS" "$SUBFILE"
@@ -993,13 +995,36 @@ hop_menu() {
   done
 }
 
+node_flag_menu() { # 节点名国旗前缀：客户端 GeoIP 误判时手动纠正（如澳洲机被认成台湾）
+  need_root || return; load_state
+  title "节点国旗（名称前缀）"
+  msg "当前：${NODE_FLAG:-未设置（客户端按 IP 库自动识别，可能认错）}"
+  msg "1. 🇦🇺 澳大利亚  2. 🇺🇸 美国      3. 🇯🇵 日本    4. 🇸🇬 新加坡"
+  msg "5. 🇭🇰 香港      6. 🇹🇼 台湾      7. 🇬🇧 英国    8. 🇰🇷 韩国"
+  msg "9. 自定义（粘贴国旗 emoji）  10. 清除国旗  0. 返回"
+  local c f=""
+  read -r -p "选择: " c || return
+  case "$c" in
+    1) f="🇦🇺" ;; 2) f="🇺🇸" ;; 3) f="🇯🇵" ;; 4) f="🇸🇬" ;;
+    5) f="🇭🇰" ;; 6) f="🇹🇼" ;; 7) f="🇬🇧" ;; 8) f="🇰🇷" ;;
+    9) read -r -p "粘贴国旗 emoji: " f || return
+       f=$(printf '%s' "$f" | tr -d ' \t\r\n')
+       [ -n "$f" ] || { warn "没输入，不改"; return; } ;;
+    10) f="" ;;
+    0) return ;; *) warn "无效选择"; return ;;
+  esac
+  NODE_FLAG="$f"; save_state; write_links
+  if [ -n "$f" ]; then ok "节点名已加国旗前缀：$f（链接/订阅已更新，客户端刷新订阅生效）"
+  else ok "国旗前缀已清除（链接/订阅已更新，客户端刷新订阅生效）"; fi
+}
+
 node_manage_menu() {
   while :; do
     title "节点管理"; node_status
     msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
     msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
     msg "9. 一键免流 SNI（Jetpac/Red Bull）  10. Argo 隧道开关  11. 订阅 HTTP 开关"
-    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  0. 返回"
+    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  15. 节点国旗  0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) show_links ;;
@@ -1009,7 +1034,7 @@ node_manage_menu() {
       5) change_port ;; 6) toggle_extra anytls ;; 7) toggle_extra ss ;;
       8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
       11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
-      14) hop_menu ;;
+      14) hop_menu ;; 15) node_flag_menu ;;
       0) return ;; *) warn "无效选择" ;;
     esac
     pause
