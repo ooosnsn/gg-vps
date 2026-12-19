@@ -9,7 +9,7 @@
 #   bin456789/reinstall（GPL-3.0）、leitbogioro/Tools InstallNET.sh，感谢两位作者。
 set -u
 
-VERSION="1.1.0"
+VERSION="1.1.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -993,12 +993,32 @@ dd_menu() {
 
 # ---------- 入口 ----------
 install_shortcut() {
+  # 快捷命令 gg：root 运行菜单时自动安装/更新到 /usr/local/bin/gg，不再询问
   [ "$(id -u)" -eq 0 ] || return 0
-  [ -e /usr/local/bin/gg ] && return 0
-  local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
-  if confirm "安装快捷命令 gg 到 /usr/local/bin/gg？"; then
-    install -m 755 "$self" /usr/local/bin/gg && ok "以后输入 gg 即可打开菜单"
+  local self target="${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
+  self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+  [ "$self" = "$target" ] && return 0
+  if [ ! -e "$target" ] || ! cmp -s "$self" "$target" 2>/dev/null; then
+    install -m 755 "$self" "$target" 2>/dev/null \
+      && ok "快捷命令 gg 已就绪，以后在任何目录输入 gg 即可打开菜单"
   fi
+}
+self_update() {
+  need_root || return 1
+  local url="https://raw.githubusercontent.com/ooosnsn/gg-vps/main/gg-vps.sh"
+  local tmp; tmp=$(mktemp) || return 1
+  msg "从 GitHub 拉取最新版：$url"
+  if ! curl -fsSL --max-time 60 -o "$tmp" "$url" || [ ! -s "$tmp" ]; then
+    err "下载失败，未做任何修改"; rm -f "$tmp"; return 1
+  fi
+  if ! bash -n "$tmp" 2>/dev/null; then
+    err "下载的文件语法校验不通过，已丢弃"; rm -f "$tmp"; return 1
+  fi
+  local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+  install -m 755 "$tmp" "$self" && install -m 755 "$tmp" "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
+  rm -f "$tmp"
+  ok "已更新到最新版，输入 gg 打开菜单"
+  bash "$self" help | head -1
 }
 main_menu() {
   install_shortcut
@@ -1025,6 +1045,7 @@ gg-vps.sh v$VERSION —— VPS 调教 + sing-box 节点搭建（原创实现，�
   gg nodes      查看节点链接与订阅
   gg restart    重启节点服务
   gg dd         一键 DD 重装系统（清空整盘！菜单内双重确认）
+  gg update     从 GitHub 更新脚本到最新版（快捷命令 gg 同步更新）
   gg genconfig  按当前/默认参数生成 config.json 与链接到 \$GGBOX_DIR（测试/离线用）
   gg help       本帮助
 环境变量: GGBOX_DIR 节点目录(默认 /etc/ggbox)  GGBOX_BIN sing-box 内核路径
@@ -1036,6 +1057,7 @@ case "${1:-menu}" in
   nodes) show_links ;;
   restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
   dd) dd_menu ;;
+  update) self_update ;;
   genconfig) # 离线生成：不装服务、不改系统
     init_state && gen_cert && write_config && write_links \
       && ok "已生成 $CONF 与 $LINKS" && show_links ;;
