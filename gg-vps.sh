@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.4.0"
+VERSION="1.4.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -849,9 +849,14 @@ hop_validate() { # hop_validate 范围 hy2|tuic —— 校验格式/边界/重�
   [ "$lo" -lt "$hi" ] || { err "起始端口必须小于结束端口"; return 1; }
   [ $((hi - lo)) -le 10000 ] || { err "范围太大（最多 10000 个端口）"; return 1; }
   load_state
-  for p in "$PORT_REALITY" "$PORT_HY2" "$PORT_TUIC" "$PORT_VMESS" "$PORT_ANYTLS" "$PORT_SS" "$PORT_SOCKS"; do
+  # 只查 UDP 协议端口（跳跃规则是 UDP DNAT，TCP 端口落在范围内不受影响）；
+  # 自己主端口落在范围内允许（DNAT 到自身无害，客户端跳跃本就含主端口）
+  local udp_ports="$PORT_TUIC"
+  [ "$proto" = tuic ] && udp_ports="$PORT_HY2"
+  [ "${ENABLE_SS:-0}" = 1 ] && udp_ports="$udp_ports $PORT_SS"
+  for p in $udp_ports; do
     if [ -n "$p" ] && hop_in_range "$p" "$range"; then
-      err "范围 $range 与本脚本协议端口 $p 重叠，换个范围"; return 1
+      err "范围 $range 与本脚本 UDP 协议端口 $p 重叠，换个范围"; return 1
     fi
   done
   other=""; [ "$proto" = hy2 ] && other="${TUIC_HOP:-}" || other="${HY2_HOP:-}"
