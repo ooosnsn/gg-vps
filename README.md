@@ -43,7 +43,7 @@ gg help       # 帮助
     - **HY2** 链接自动带 `&mport=起始-结束`，客户端更新订阅后自动跳端口。
     - **TUIC** 链接不带 `mport`（与甬哥做法一致）：服务端多端口复用已生效，但客户端需手动把端口改到范围内任意端口，或使用支持多端口的客户端配置。
     - **云厂商安全列表/防火墙必须放行整个 UDP 跳跃范围**，只放主端口的话跳跃端口不通。
-- **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、一键免流 SNI、端口跳跃、更新内核、卸载（先备份，跳跃规则一并清理）。
+- **节点管理**：状态/启停/重启、看链接、改端口、增删可选协议、一键免流 SNI、端口跳跃、节点国旗（选 15，给节点名加国旗 emoji 前缀，纠正小火箭等客户端按 IP 库误判国旗，如澳洲机显示台湾）、更新内核、卸载（先备份，跳跃规则一并清理）。
 - **备份与恢复**：`/etc/ggbox` 打包到 `/root/ggbox-backups/`，可列出/恢复。
 - **一键 DD 重装系统**（`gg dd`）：菜单选系统，下载上游脚本运行（不嵌入上游代码）。支持 Debian 10-13、Ubuntu 20.04-26.04、Rocky/Alma/Oracle Linux 9-10、Fedora 43-44、CentOS 9-10、Alpine、Arch、Kali、openEuler、openSUSE Tumbleweed、fnOS 飞牛、Windows 7/10/11、Windows Server 2019/2022/2025、Windows 11 ARM、自定义 DD 镜像、Alpine 救援系统、netboot.xyz。
   - 后端分工与科技lion 一致：Linux/自定义DD/救援/netboot/Win7/Win11 ARM 走 [bin456789/reinstall](https://github.com/bin456789/reinstall)；Alpine 与主流 Windows 走 [leitbogioro/Tools](https://github.com/leitbogioro/Tools) 的 InstallNET.sh。感谢两位上游作者。
