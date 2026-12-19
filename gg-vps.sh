@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.4.1"
+VERSION="1.4.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -893,7 +893,7 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
     [ -n "$port" ] || continue
     hop_clear_port "$port"
     [ -n "$range" ] || continue
-    if hop_in_range "$port" "$range"; then err "$proto 主端口 $port 落在跳跃范围 $range 内，跳过下发"; rc=1; continue; fi
+    # 主端口落在范围内允许：该端口 DNAT 到自身无害，客户端跳跃本就包含主端口
     hop_add_rule iptables "$range" "$port" || { err "$proto 跳跃规则下发失败（iptables）"; rc=1; }
     if has ip6tables; then
       hop_add_rule ip6tables "$range" "$port" || { err "$proto 跳跃规则下发失败（ip6tables）"; rc=1; }
