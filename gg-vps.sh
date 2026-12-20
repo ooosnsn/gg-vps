@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.4"
+VERSION="1.8.5"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1026,7 +1026,7 @@ valid_domain() { # 域名格式校验（免流自定义 SNI 用）
 }
 jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 SNI+证书+masquerade+链接
   need_root || return; load_state
-  title "一键免流 SNI（Jetpac/Red Bull，当前：$SNI）"
+  title "一键免流 SNI（Jetpac/Red Bull/Travelgoogoo，当前：$SNI）"
   msg "切换后 Reality/HY2/TUIC/AnyTLS 的 SNI、自签证书、HY2 伪装站全部同步为所选域名，"
   msg "链接与订阅自动重新生成（HY2 带证书指纹 pinSHA256），客户端记得更新订阅。"
   local c domain=""
@@ -1036,7 +1036,8 @@ jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 
     msg "3. grab.com"
     msg "4. wa.me"
     msg "5. a-trust.at（Red Bull 实测免流）"
-    msg "6. www.microsoft.com（恢复默认）"
+    msg "6. venus.web.telegram.org（Travelgoogoo 免流）"
+    msg "7. www.microsoft.com（恢复默认）"
     msg "0. 返回"
     read -r -p "选择序号，或直接输入自定义域名: " c || return
     c=$(printf '%s' "$c" | tr 'A-Z' 'a-z' | tr -d ' ')
@@ -1046,7 +1047,8 @@ jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 
       3) domain="grab.com" ;;
       4) domain="wa.me" ;;
       5) domain="a-trust.at" ;;
-      6) domain="www.microsoft.com" ;;
+      6) domain="venus.web.telegram.org" ;;
+      7) domain="www.microsoft.com" ;;
       0) return ;;
       *) domain="$c" ;;
     esac
