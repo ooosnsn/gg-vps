@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.3"
+VERSION="1.8.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1212,15 +1212,19 @@ hop_add_rule() { # hop_add_rule iptables|ip6tables 范围 主端口（幂等：�
   "$cmd" -t nat -C PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port" 2>/dev/null && return 0
   "$cmd" -t nat -A PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port"
 }
-hop_clear_range() { # 删除某 UDP 端口范围的全部 DNAT 规则（不论指向哪个主端口）
-  local range="$1" cmd targets t
-  local dport="${range/-/:}"
+hop_clear_range() { # 删除与某 UDP 范围重叠的全部 DNAT 规则（旧脚本残留的宽范围规则会排在前面截走流量）
+  local range="$1" cmd line dport target lo hi rlo rhi
+  lo="${range%%-*}"; hi="${range##*-}"
   for cmd in iptables ip6tables; do
     has "$cmd" || continue
-    targets=$("$cmd" -t nat -S PREROUTING 2>/dev/null | awk -v d="$dport" \
-      '$0 ~ /-j DNAT/ { for (i=1;i<=NF;i++) if ($i == "--dport" && $(i+1) == d) print $NF }')
-    for t in $targets; do
-      while "$cmd" -t nat -D PREROUTING -p udp --dport "$dport" -j DNAT --to-destination "$t" 2>/dev/null; do :; done
+    "$cmd" -t nat -S PREROUTING 2>/dev/null | grep -- '-j DNAT' | while read -r line; do
+      dport=$(printf '%s' "$line" | sed -n 's/.*--dport \([0-9:]*\).*/\1/p')
+      target=$(printf '%s' "$line" | awk '{print $NF}')
+      [ -n "$dport" ] || continue
+      rlo="${dport%%:*}"; rhi="${dport##*:}"
+      if [ "$rlo" -le "$hi" ] && [ "$lo" -le "$rhi" ]; then
+        while "$cmd" -t nat -D PREROUTING -p udp --dport "$dport" -j DNAT --to-destination "$target" 2>/dev/null; do :; done
+      fi
     done
   done
 }
