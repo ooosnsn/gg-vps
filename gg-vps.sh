@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.1"
+VERSION="2.0.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1307,6 +1307,45 @@ sub_server_toggle() { # 订阅 HTTP 开关（搭建时默认自动开启）
   sub_server_enable && show_links
 }
 
+install_caddy() { # 系统源没有 caddy 时下载官方二进制 + systemd 单元
+  has caddy && return 0
+  pkg_install caddy 2>/dev/null && has caddy && return 0
+  msg "系统源没有 caddy，下载官方二进制..."
+  local arch ver tmp
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) err "不支持的架构 $(uname -m)"; return 1 ;; esac
+  ver=$(curl -fsSL --max-time 20 https://api.github.com/repos/caddyserver/caddy/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4 | tr -d v)
+  [ -n "$ver" ] || ver=2.11.9
+  tmp=$(mktemp -d)
+  curl -fsSL --max-time 120 -o "$tmp/caddy.tar.gz" "https://github.com/caddyserver/caddy/releases/download/v${ver}/caddy_${ver}_linux_${arch}.tar.gz" \
+    || { err "Caddy 下载失败"; rm -rf "$tmp"; return 1; }
+  tar -xzf "$tmp/caddy.tar.gz" -C "$tmp" caddy || { err "Caddy 解压失败"; rm -rf "$tmp"; return 1; }
+  install -m 755 "$tmp/caddy" /usr/local/bin/caddy
+  rm -rf "$tmp"
+  id caddy >/dev/null 2>&1 || useradd --system --home /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null
+  mkdir -p /etc/caddy /var/lib/caddy; chown -R caddy:caddy /var/lib/caddy 2>/dev/null
+  [ -f /etc/caddy/Caddyfile ] || echo ':80 { respond "ok" }' > /etc/caddy/Caddyfile
+  cat >/etc/systemd/system/caddy.service <<'UNIT'
+[Unit]
+Description=Caddy
+After=network.target
+[Service]
+Type=notify
+User=caddy
+Group=caddy
+ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
+ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+PrivateTmp=true
+ProtectSystem=full
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable caddy >/dev/null 2>&1
+  ok "Caddy v$ver 已安装"
+}
+
 sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 走 certbot，没有走 Caddy 自动证书）
   need_root || return; load_state
   [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
@@ -1348,7 +1387,7 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
   fi
   [ "$busy80" = 1 ] && ! svc_active caddy && msg "80 被占用、443 空闲：Caddy 只走 443 申请证书，不动现有服务"
   msg "走 Caddy 自动证书（自动申请+续期）"
-  has caddy || pkg_install caddy || { err "Caddy 安装失败（该系统源可能没有 caddy 包）"; return; }
+  install_caddy || { err "Caddy 安装失败"; return; }
   mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
   sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
   if [ "$busy80" = 1 ] && ! grep -q 'auto_https' /etc/caddy/Caddyfile; then
