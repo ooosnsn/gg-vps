@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.5"
+VERSION="1.8.6"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1798,20 +1798,24 @@ install_shortcut() {
 }
 self_update() {
   need_root || return 1
-  local url="https://raw.githubusercontent.com/ooosnsn/gg-vps/main/gg-vps.sh"
   local tmp; tmp=$(mktemp) || return 1
-  msg "从 GitHub 拉取最新版：$url"
-  if ! curl -fsSL --max-time 60 -o "$tmp" "$url" || [ ! -s "$tmp" ]; then
-    err "下载失败，未做任何修改"; rm -f "$tmp"; return 1
+  local ts; ts=$(date +%s)
+  msg "当前版本 v$VERSION，正在拉取最新版..."
+  # 短域名优先（Worker 转发 GitHub，带时间戳绕缓存），失败再试 GitHub raw
+  if ! curl -fsSL --max-time 60 -o "$tmp" "https://gg.2788818.xyz/?t=$ts" || [ ! -s "$tmp" ]; then
+    if ! curl -fsSL --max-time 60 -o "$tmp" "https://raw.githubusercontent.com/ooosnsn/gg-vps/main/gg-vps.sh?t=$ts" || [ ! -s "$tmp" ]; then
+      err "下载失败，未做任何修改"; rm -f "$tmp"; return 1
+    fi
   fi
-  if ! bash -n "$tmp" 2>/dev/null; then
-    err "下载的文件语法校验不通过，已丢弃"; rm -f "$tmp"; return 1
+  if ! bash -n "$tmp" 2>/dev/null || ! grep -q 'gg-vps.sh' "$tmp"; then
+    err "下载的文件校验不通过，已丢弃"; rm -f "$tmp"; return 1
   fi
+  local newver; newver=$(grep -m1 '^VERSION=' "$tmp" | cut -d'"' -f2)
   local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
   install -m 755 "$tmp" "$self" && install -m 755 "$tmp" "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
   rm -f "$tmp"
-  ok "已更新到最新版，输入 gg 打开菜单"
-  bash "$self" help | head -1
+  if [ "$newver" = "$VERSION" ]; then ok "已是最新版 v$VERSION"
+  else ok "更新完成：v$VERSION → v$newver，输入 gg 打开菜单"; fi
 }
 main_menu() {
   install_shortcut
@@ -1829,13 +1833,14 @@ main_menu() {
     msg "8. 一键DD重装系统【清空整盘，双重确认】"
     msg "9. 甬哥五合一精装桶【sing-box-yg】"
     sep
+    msg "10. 更新脚本【拉取最新版】"
     msg "0. 退出脚本"
     status_block
-    local c; read -r -p "请输入数字 [0-9] :" c || return
+    local c; read -r -p "请输入数字 [0-10] :" c || return
     case "$c" in
       1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
       5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;; 8) dd_menu ;;
-      9) yg_menu ;;
+      9) yg_menu ;; 10) self_update ;;
       0) msg "拜拜"; return ;; *) warn "无效选择" ;;
     esac
     pause
