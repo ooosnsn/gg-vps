@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.1"
+VERSION="1.9.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1191,41 +1191,30 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
     warn "$domain 当前解析到 ${resolved:-无}，本机 IP 是 $myip，证书大概率申请失败"
     confirm "解析还没生效，仍继续？" || return
   fi
-  if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
-  if has nginx && { svc_active nginx || pgrep -x nginx >/dev/null 2>&1; }; then
-    systemctl disable --now caddy 2>/dev/null   # 防之前误装的 Caddy 抢 80/443
-    msg "检测到 nginx 在运行，走 nginx 反代 + certbot 自动证书"
-    mkdir -p /etc/nginx/conf.d
-    cat >/etc/nginx/conf.d/gg-sub.conf <<EOF
-server {
-    listen 80;
-    server_name $domain;
-    location / {
-        proxy_pass http://127.0.0.1:$SUB_PORT;
-        proxy_set_header Host \$host;
-    }
-}
-EOF
-    nginx -t >/dev/null 2>&1 || { err "nginx 配置校验失败，已回滚"; rm -f /etc/nginx/conf.d/gg-sub.conf; return; }
-    systemctl reload nginx 2>/dev/null || nginx -s reload
-    has certbot || pkg_install certbot python3-certbot-nginx || { err "certbot 安装失败"; return; }
-    certbot --nginx -d "$domain" --non-interactive --agree-tos --register-unsafely-without-email --redirect \
-      || { err "证书申请失败：查域名解析/80端口是否放行，稍后重试本菜单"; return; }
-  else
-    msg "走 Caddy 自动证书（自动申请+续期）"
-    has caddy || pkg_install caddy || { err "Caddy 安装失败（该系统源可能没有 caddy 包）"; return; }
-    mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
-    sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
-    cat >>/etc/caddy/Caddyfile <<EOF
+  if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 2095/tcp >/dev/null; fi
+  # 80/443 被别的服务占（且不是 Caddy 自己）-> 不碰现有服务，走 Cloudflare 橙云模式
+  if ss -tln 2>/dev/null | grep -Eq ':(80|443) ' && ! svc_active caddy; then
+    msg "80/443 已被现有服务占用，不动它，走 Cloudflare 橙云模式"
+    msg "订阅端口改到 2095（Cloudflare 代理支持的 HTTP 端口），HTTPS 由 Cloudflare 边缘提供"
+    SUB_PORT=2095; save_state; sub_server_enable >/dev/null; load_state
+    SUB_DOMAIN="$domain"; save_state
+    warn "还差 Cloudflare 两步：1) $domain 的 A 记录改成橙云（已代理） 2) SSL/TLS 加密模式选 Flexible（灵活）"
+    msg "改完订阅地址：https://$domain/$SUB_TOKEN/clmi.yaml"
+    show_links; return
+  fi
+  msg "走 Caddy 自动证书（自动申请+续期）"
+  has caddy || pkg_install caddy || { err "Caddy 安装失败（该系统源可能没有 caddy 包）"; return; }
+  mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
+  sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+  cat >>/etc/caddy/Caddyfile <<EOF
 # gg-sub-begin
 $domain {
     reverse_proxy 127.0.0.1:$SUB_PORT
 }
 # gg-sub-end
 EOF
-    systemctl enable --now caddy >/dev/null 2>&1; systemctl restart caddy \
-      || { err "Caddy 启动失败，看日志：journalctl -u caddy -n 50"; return; }
-  fi
+  systemctl enable --now caddy >/dev/null 2>&1; systemctl restart caddy \
+    || { err "Caddy 启动失败，看日志：journalctl -u caddy -n 50"; return; }
   SUB_DOMAIN="$domain"; save_state
   msg "验证中（证书申请可能要等几十秒）..."
   local i code=""
