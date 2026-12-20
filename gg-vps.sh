@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.3"
+VERSION="2.0.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1307,6 +1307,8 @@ sub_server_toggle() { # 订阅 HTTP 开关（搭建时默认自动开启）
   sub_server_enable && show_links
 }
 
+port_busy() { ss -tln 2>/dev/null | grep -Eq ":$1 "; }
+
 install_caddy() { # 系统源没有 caddy 时下载官方二进制 + systemd 单元
   has caddy && return 0
   pkg_install caddy 2>/dev/null && has caddy && return 0
@@ -1379,13 +1381,18 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
   if [ "$busy443" = 1 ] && ! svc_active caddy; then
     msg "443 已被现有服务占用，不动它，走 Cloudflare 橙云模式"
     msg "订阅端口改到 2095（Cloudflare 代理支持的 HTTP 端口），HTTPS 由 Cloudflare 边缘提供"
-    SUB_PORT=2095; save_state; sub_server_enable >/dev/null; load_state
+    SUB_PORT=2095; for p in 2095 2086 2082 2052 8880 8080; do port_busy "$p" || { SUB_PORT=$p; break; }; done
+    save_state; sub_server_enable >/dev/null; load_state
     SUB_DOMAIN="$domain"; save_state
     warn "还差 Cloudflare 两步：1) $domain 的 A 记录改成橙云（已代理） 2) SSL/TLS 加密模式选 Flexible（灵活）"
     msg "改完订阅地址：https://$domain/$SUB_TOKEN/clmi.yaml"
     show_links; return
   fi
   [ "$busy80" = 1 ] && ! svc_active caddy && msg "80 被占用、443 空闲：Caddy 只走 443 申请证书，不动现有服务"
+  if port_busy "$SUB_PORT" && ! ss -tlnp 2>/dev/null | grep ":$SUB_PORT " | grep -q python3; then
+    warn "订阅端口 $SUB_PORT 被其他服务占用，换一个空闲端口"
+    SUB_PORT=$(rand_port); save_state; sub_server_enable >/dev/null; load_state
+  fi
   msg "走 Caddy 自动证书（自动申请+续期）"
   install_caddy || { err "Caddy 安装失败"; return; }
   mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
