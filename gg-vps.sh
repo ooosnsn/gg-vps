@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.0"
+VERSION="1.8.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -82,7 +82,7 @@ banner() {
   printf '  %sGitHub项目  : github.com/ooosnsn/gg-vps%s\n' "$C_DIM" "$C_0"
   printf '  %s快捷方式    : gg（甬哥=yg，老王=lw）%s\n' "$C_DIM" "$C_0"
   sep
-  printf '%s%s  Reality、Hysteria2、TUIC、VMess、AnyTLS、SS2022、Snell、Socks5 八协议共存脚本%s\n' "$C_BOLD" "$C_B" "$C_0"
+  printf '%s%s  Reality、Hysteria2、TUIC、VMess、AnyTLS、SS2022、Snell 七协议共存脚本%s\n' "$C_BOLD" "$C_B" "$C_0"
   printf '  %s系统调教 · 一键免流 · 端口跳跃 · 无统计上报%s\n' "$C_DIM" "$C_0"
   sep
 }
@@ -950,9 +950,9 @@ apply_nodes() { # 重新生成配置+链接并重启服务
 }
 build_nodes() {
   need_root || return
-  title "一键搭建节点（八协议）"
-  msg "默认四协议：VLESS-Reality / Hysteria2 / TUIC / VMess-WS"
-  msg "可选四协议：AnyTLS / SS2022 / Socks5 / Snell v6（下面逐个问）"
+  title "一键搭建节点（七协议默认全开）"
+  msg "VLESS-Reality / Hysteria2 / TUIC / VMess-WS / AnyTLS / SS2022 / Snell v6"
+  msg "Socks5 不默认搭建，需要时在节点管理里单独开启"
   ensure_singbox || return
   init_state || return
   load_state
@@ -961,10 +961,8 @@ build_nodes() {
   PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC");            [ "$PORT_TUIC" = 0 ] && { msg "已取消搭建，未做修改"; return; }
   PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS");      [ "$PORT_VMESS" = 0 ] && { msg "已取消搭建，未做修改"; return; }
   msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
-  confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
-  confirm "可选加 SS2022？" && ENABLE_SS=1
-  confirm "可选加 Socks5？" && ENABLE_SOCKS=1
-  confirm "可选加 Snell v6？（Surge/小火箭新版，TCP，无 SNI 不能免流）" && ENABLE_SNELL=1
+  ENABLE_ANYTLS=1; ENABLE_SS=1; ENABLE_SNELL=1   # 七协议默认全开
+  PORT_SNELL="${PORT_SNELL:-$(rand_port)}"; SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"
   save_state
   apply_nodes || return
   sub_server_enable   # 默认生成订阅链接（Clash/Sing-box/聚合三份）
@@ -1376,7 +1374,7 @@ node_manage_menu() {
     msg "5. 改端口"
     msg "6. 增删 AnyTLS"
     msg "7. 增删 SS2022"
-    msg "8. 增删 Socks5"
+    msg "8. 增删 Socks5【单独选项，默认不开】"
     msg "9. 一键免流 SNI（Jetpac/Red Bull）"
     msg "10. Argo 隧道开关"
     msg "11. 订阅 HTTP 开关"
@@ -1816,7 +1814,7 @@ main_menu() {
     sep
     msg "3. Docker 管理"
     msg "4. 网络测试【ping/测速/IP/回程路由】"
-    msg "5. 节点搭建【八协议一键搭建】"
+    msg "5. 节点搭建【七协议一键搭建】"
     msg "6. 节点管理【免流SNI/端口跳跃/国旗/订阅】"
     msg "7. 备份与恢复"
     sep
