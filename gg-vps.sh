@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.5.4"
+VERSION="1.6.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -38,15 +38,47 @@ CERT_CN="www.bing.com"                          # 自签证书域名默认值（
 
 # ---------- 基础工具 ----------
 if [ -t 1 ]; then
-  C_R=$'\033[31m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_B=$'\033[36m'; C_0=$'\033[0m'
+  C_R=$'\033[31m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_B=$'\033[36m'
+  C_P=$'\033[35m'; C_DIM=$'\033[2m'; C_BOLD=$'\033[1m'; C_0=$'\033[0m'
 else
-  C_R=""; C_G=""; C_Y=""; C_B=""; C_0=""
+  C_R=""; C_G=""; C_Y=""; C_B=""; C_P=""; C_DIM=""; C_BOLD=""; C_0=""
 fi
-msg()  { printf '%s\n' "$*"; }
-ok()   { printf '%s✔ %s%s\n' "$C_G" "$*" "$C_0"; }
-warn() { printf '%s⚠ %s%s\n' "$C_Y" "$*" "$C_0"; }
-err()  { printf '%s✘ %s%s\n' "$C_R" "$*" "$C_0" >&2; }
-title(){ printf '\n%s===== %s =====%s\n' "$C_B" "$*" "$C_0"; }
+msg() { # 菜单行 "N. 文字" 自动美化：编号高亮，0 号灰显
+  local s="$*"
+  if [[ "$s" =~ ^([0-9]+)\.\ (.+)$ ]]; then
+    local n="${BASH_REMATCH[1]}" t="${BASH_REMATCH[2]}"
+    if [ "$n" = 0 ]; then printf '  %s[%s]%s %s%s%s\n' "$C_DIM" "$n" "$C_0" "$C_DIM" "$t" "$C_0"
+    else printf '  %s%s[%s]%s %s\n' "$C_BOLD" "$C_B" "$n" "$C_0" "$t"; fi
+  else printf '%s\n' "$s"; fi
+}
+ok()   { printf '%s✔%s %s\n' "$C_G" "$C_0" "$*"; }
+warn() { printf '%s⚠%s %s\n' "$C_Y" "$C_0" "$*"; }
+err()  { printf '%s✘%s %s\n' "$C_R" "$C_0" "$*" >&2; }
+title(){ printf '\n%s┌─ ▸ %s%s%s %s──────────────────────────────%s\n' "$C_P" "$C_BOLD" "$*" "$C_0" "$C_DIM" "$C_0"; }
+kv() { # kv 标签 值：标签灰显，按显示宽度对齐（中文算2宽）
+  local label="$1" w=0 i c pad=""
+  for ((i=0; i<${#label}; i++)); do c="${label:i:1}"
+    if [[ "$c" =~ [^[:ascii:]] ]]; then w=$((w+2)); else w=$((w+1)); fi
+  done
+  while [ "$w" -lt 11 ]; do pad="$pad "; w=$((w+1)); done
+  printf '  %s%s%s%s %s\n' "$C_DIM" "$label" "$pad" "$C_0" "$2"
+}
+bar()  { # bar 百分比 -> 10 格进度条
+  local pct="${1:-0}" i filled out=""
+  case "$pct" in ''|*[!0-9]*) pct=0 ;; esac
+  [ "$pct" -gt 100 ] && pct=100
+  filled=$(( (pct + 5) / 10 ))
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if [ "$i" -le "$filled" ]; then out="${out}▓"; else out="${out}░"; fi
+  done
+  printf '%s%s%s %s%%' "$C_G" "$out" "$C_0" "$pct"
+}
+banner() {
+  printf '\n%s╔══════════════════════════════════════╗%s\n' "$C_P" "$C_0"
+  printf '%s║%s  %s⚡ gg VPS 工具箱%s  %sv%s%s        %s║%s\n' "$C_P" "$C_0" "$C_BOLD" "$C_0" "$C_DIM" "$VERSION" "$C_0" "$C_P" "$C_0"
+  printf '%s║%s  %s系统调教 · 节点搭建 · 无遥测%s      %s║%s\n' "$C_P" "$C_0" "$C_DIM" "$C_0" "$C_P" "$C_0"
+  printf '%s╚══════════════════════════════════════╝%s\n' "$C_P" "$C_0"
+}
 pause(){ read -r -p "按回车继续..." _ || true; }
 
 confirm() { # confirm "提示" —— 默认否
@@ -107,33 +139,32 @@ svc_active() { has systemctl && systemctl is-active --quiet "$1" 2>/dev/null; }
 # ---------- 1. 系统概览 ----------
 sys_info() {
   title "系统概览"
-  local os="未知" kern cpu cores mem disk load upt
+  local os="未知" kern cpu cores mem mem_pct disk disk_pct load upt
   [ -r /etc/os-release ] && os=$(. /etc/os-release; echo "${PRETTY_NAME:-$NAME}")
   kern=$(uname -r)
-  cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //')
+  cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //' | sed 's/  */ /g')
   cores=$(nproc 2>/dev/null || echo "?")
   mem=$(free -h 2>/dev/null | awk '/^Mem:/{print $3" / "$2}')
-  disk=$(df -h / 2>/dev/null | awk 'NR==2{print $3" / "$2" ("$5")"}')
+  mem_pct=$(free 2>/dev/null | awk '/^Mem:/{printf "%d", $3*100/$2}')
+  disk=$(df -h / 2>/dev/null | awk 'NR==2{print $3" / "$2}')
+  disk_pct=$(df / 2>/dev/null | awk 'NR==2{gsub(/%/,"",$5); print $5}')
   load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)
-  upt=$(uptime -p 2>/dev/null || uptime)
-  msg "系统版本 : $os"
-  msg "内核     : $kern ($(uname -m))"
-  msg "CPU      : ${cpu:-未知} × $cores 核"
-  msg "内存     : ${mem:-未知}"
-  msg "磁盘 /   : ${disk:-未知}"
-  msg "负载     : $load"
-  msg "运行时间 : $upt"
-  msg "公网 IPv4: $(public_ip 4)"
-  msg "公网 IPv6: $(public_ip 6)"
-  msg "BBR 状态 : 拥塞控制=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 未知) 队列=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo 未知)"
-  if has docker; then msg "Docker   : 已安装 $(docker --version 2>/dev/null | awk '{print $3}' | tr -d ,)"; else msg "Docker   : 未安装"; fi
-  if svc_active "$SERVICE"; then msg "sing-box : 运行中（$SERVICE）"
-  elif [ -f "$CONF" ]; then msg "sing-box : 已搭建但未运行"
-  else msg "sing-box : 未搭建"; fi
-  title "已监听端口（前 30）"
-  if has ss; then ss -tulnp 2>/dev/null | head -31 || ss -tuln | head -31
-  elif has netstat; then netstat -tuln | head -31
-  else warn "无 ss/netstat，跳过"; fi
+  upt=$(uptime -p 2>/dev/null | sed 's/^up //' || uptime)
+  kv "系统" "$os"
+  kv "内核" "$kern ($(uname -m))"
+  kv "CPU" "${cpu:-未知} × $cores 核"
+  kv "内存" "${mem:-未知}  $(bar "$mem_pct")"
+  kv "磁盘 /" "${disk:-未知}  $(bar "$disk_pct")"
+  kv "负载" "$load"
+  kv "运行时间" "$upt"
+  kv "公网 IPv4" "$(public_ip 4)"
+  kv "公网 IPv6" "$(public_ip 6)"
+  kv "BBR" "拥塞控制=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 未知)  队列=$(sysctl -n net.core.default_qdisc 2>/dev/null || echo 未知)"
+  if has docker; then kv "Docker" "${C_G}●${C_0} 已安装 $(docker --version 2>/dev/null | awk '{print $3}' | tr -d ,)"
+  else kv "Docker" "${C_DIM}○ 未安装${C_0}"; fi
+  if svc_active "$SERVICE"; then kv "sing-box" "${C_G}● 运行中${C_0}（$SERVICE）"
+  elif [ -f "$CONF" ]; then kv "sing-box" "${C_Y}● 已搭建但未运行${C_0}"
+  else kv "sing-box" "${C_DIM}○ 未搭建${C_0}"; fi
 }
 
 # ---------- 2. 系统调教 ----------
@@ -718,11 +749,10 @@ node_status() {
   if svc_active "$SERVICE"; then ok "节点服务运行中"; else warn "节点服务未运行"; fi
   [ -x "$GGBOX_BIN" ] && msg "内核：$("$GGBOX_BIN" version 2>/dev/null | head -1)"
   load_state
-  [ -n "${PORT_REALITY:-}" ] && msg "端口 Reality:$PORT_REALITY/tcp HY2:$PORT_HY2/udp TUIC:$PORT_TUIC/udp VMess:$PORT_VMESS/tcp SNI:$SNI"
+  [ -n "${PORT_REALITY:-}" ] && kv "节点端口" "Reality $PORT_REALITY/tcp · HY2 $PORT_HY2/udp · TUIC $PORT_TUIC/udp · VMess $PORT_VMESS/tcp · SNI $SNI"
   [ "$ENABLE_SNELL" = 1 ] && msg "Snell v6：$PORT_SNELL/tcp（mode=default）"
   [ -n "${HY2_HOP:-}" ] && msg "HY2 端口跳跃：$HY2_HOP -> $PORT_HY2"
   [ -n "${TUIC_HOP:-}" ] && msg "TUIC 端口跳跃：$TUIC_HOP -> $PORT_TUIC"
-  has ss && ss -tulnp 2>/dev/null | grep -E 'sing-box|ggbox' | head -10
 }
 change_port() {
   need_root || return; load_state
@@ -1534,7 +1564,7 @@ self_update() {
 main_menu() {
   install_shortcut
   while :; do
-    title "gg VPS 工具箱 v$VERSION"
+    banner
     msg "1. 系统概览"
     msg "2. 系统调教"
     msg "3. Docker 管理"
