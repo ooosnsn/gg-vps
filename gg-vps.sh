@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.1"
+VERSION="1.8.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -962,6 +962,7 @@ build_nodes() {
   PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS");      [ "$PORT_VMESS" = 0 ] && { msg "已取消搭建，未做修改"; return; }
   msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
   ENABLE_ANYTLS=1; ENABLE_SS=1; ENABLE_SNELL=1   # 七协议默认全开
+  HY2_HOP="${HY2_HOP:-30000-39999}"; TUIC_HOP="${TUIC_HOP:-40000-50000}"   # 端口跳跃默认开启
   PORT_SNELL="${PORT_SNELL:-$(rand_port)}"; SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"
   save_state
   apply_nodes || return
