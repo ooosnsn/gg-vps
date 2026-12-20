@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.2"
+VERSION="1.8.3"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -966,6 +966,7 @@ build_nodes() {
   PORT_SNELL="${PORT_SNELL:-$(rand_port)}"; SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"
   save_state
   apply_nodes || return
+  hop_service_sync   # 跳跃规则开机恢复（gg-hop.service）
   sub_server_enable   # 默认生成订阅链接（Clash/Sing-box/聚合三份）
   show_links
   oracle_warn
