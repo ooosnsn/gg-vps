@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.7"
+VERSION="1.9.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -517,7 +517,7 @@ save_state() {
              PORT_SS PORT_SOCKS REALITY_PRIV REALITY_PUB SHORT_ID SNI CERT_CN WS_PATH \
              SS_PASSWORD SOCKS_USER SOCKS_PASS ENABLE_ANYTLS ENABLE_SS ENABLE_SOCKS \
              PORT_SNELL SNELL_PSK ENABLE_SNELL \
-             ARGO_DOMAIN SUB_PORT SUB_TOKEN HY2_HOP TUIC_HOP NODE_FLAG; do
+             ARGO_DOMAIN SUB_PORT SUB_TOKEN SUB_DOMAIN HY2_HOP TUIC_HOP NODE_FLAG; do
       printf '%s=%q\n' "$v" "${!v:-}"
     done
   } >"$STATE"
@@ -887,6 +887,12 @@ show_links() {
     msg "Sing-box本地IP订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sbox.json"
     msg "聚合协议本地IP订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sub.txt"
     warn "明文 HTTP + 随机 token，链接别外传；云厂商安全列表需放行 TCP $SUB_PORT"
+    if [ -n "${SUB_DOMAIN:-}" ]; then
+      title "订阅地址（HTTPS）"
+      msg "Clash/Mihomo订阅地址：https://$SUB_DOMAIN/$SUB_TOKEN/clmi.yaml"
+      msg "Sing-box订阅地址：https://$SUB_DOMAIN/$SUB_TOKEN/sbox.json"
+      msg "聚合协议订阅地址：https://$SUB_DOMAIN/$SUB_TOKEN/sub.txt"
+    fi
   else
     title "base64 订阅内容"; cat "$SUBFILE"
   fi
@@ -1161,6 +1167,76 @@ sub_server_toggle() { # 订阅 HTTP 开关（搭建时默认自动开启）
   sub_server_enable && show_links
 }
 
+sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 走 certbot，没有走 Caddy 自动证书）
+  need_root || return; load_state
+  [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
+  title "HTTPS 订阅"
+  [ -n "${SUB_DOMAIN:-}" ] && msg "当前域名：$SUB_DOMAIN（https://$SUB_DOMAIN/$SUB_TOKEN/clmi.yaml）" || msg "当前未开启 HTTPS 订阅"
+  msg "先把域名 A 记录指向本机 IP（Cloudflare 用灰云 DNS only，不要开橙云代理）"
+  local domain; read -r -p "输入域名（0 返回，off 关闭 HTTPS）: " domain || return
+  case "$domain" in 0|'') return ;; esac
+  if [ "$domain" = off ]; then
+    rm -f /etc/nginx/conf.d/gg-sub.conf
+    [ -f /etc/caddy/Caddyfile ] && sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+    has nginx && nginx -t >/dev/null 2>&1 && systemctl reload nginx 2>/dev/null
+    svc_active caddy && systemctl restart caddy 2>/dev/null
+    SUB_DOMAIN=""; save_state; ok "HTTPS 订阅已关闭（证书保留，HTTP 订阅不受影响）"; return
+  fi
+  echo "$domain" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$' || { err "域名格式不对"; return; }
+  sub_server_enable >/dev/null; load_state   # 确保订阅服务/token/端口就绪
+  local resolved myip
+  resolved=$(python3 -c "import socket,sys;print(socket.gethostbyname(sys.argv[1]))" "$domain" 2>/dev/null)
+  myip=$(node_ip)
+  if [ "$resolved" != "$myip" ]; then
+    warn "$domain 当前解析到 ${resolved:-无}，本机 IP 是 $myip，证书大概率申请失败"
+    confirm "解析还没生效，仍继续？" || return
+  fi
+  if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+  if has nginx && svc_active nginx; then
+    msg "检测到 nginx 在运行，走 nginx 反代 + certbot 自动证书"
+    mkdir -p /etc/nginx/conf.d
+    cat >/etc/nginx/conf.d/gg-sub.conf <<EOF
+server {
+    listen 80;
+    server_name $domain;
+    location / {
+        proxy_pass http://127.0.0.1:$SUB_PORT;
+        proxy_set_header Host \$host;
+    }
+}
+EOF
+    nginx -t >/dev/null 2>&1 || { err "nginx 配置校验失败，已回滚"; rm -f /etc/nginx/conf.d/gg-sub.conf; return; }
+    systemctl reload nginx
+    has certbot || pkg_install certbot python3-certbot-nginx || { err "certbot 安装失败"; return; }
+    certbot --nginx -d "$domain" --non-interactive --agree-tos --register-unsafely-without-email --redirect \
+      || { err "证书申请失败：查域名解析/80端口是否放行，稍后重试本菜单"; return; }
+  else
+    msg "走 Caddy 自动证书（自动申请+续期）"
+    has caddy || pkg_install caddy || { err "Caddy 安装失败（该系统源可能没有 caddy 包）"; return; }
+    mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
+    sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+    cat >>/etc/caddy/Caddyfile <<EOF
+# gg-sub-begin
+$domain {
+    reverse_proxy 127.0.0.1:$SUB_PORT
+}
+# gg-sub-end
+EOF
+    systemctl enable --now caddy >/dev/null 2>&1; systemctl restart caddy \
+      || { err "Caddy 启动失败，看日志：journalctl -u caddy -n 50"; return; }
+  fi
+  SUB_DOMAIN="$domain"; save_state
+  msg "验证中（证书申请可能要等几十秒）..."
+  local i code=""
+  for i in 1 2 3 4 5 6; do
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/$SUB_TOKEN/clmi.yaml" 2>/dev/null)
+    [ "$code" = 200 ] && break; sleep 5
+  done
+  if [ "$code" = 200 ]; then ok "HTTPS 订阅已通：https://$domain/$SUB_TOKEN/clmi.yaml"
+  else warn "本机验证返回 ${code:-无}，证书可能还在申请，等一分钟浏览器打开 https://$domain/$SUB_TOKEN/clmi.yaml 看"; fi
+  show_links
+}
+
 # ---------- 端口跳跃（HY2/TUIC） ----------
 # 原理：iptables/ip6tables nat PREROUTING 把 UDP 端口范围 DNAT 到协议主端口，
 # 客户端在范围内跳端口，服务端只监听主端口。HY2 链接带 mport 客户端自动跳；
@@ -1391,6 +1467,7 @@ node_manage_menu() {
     msg "14. 端口跳跃（HY2/TUIC）"
     msg "15. 节点国旗"
     msg "16. 增删 Snell v6"
+    msg "17. HTTPS 订阅（填域名自动配证书）"
     msg "0. 返回"
     local c; read -r -p "请输入数字 :" c || return
     case "$c" in
@@ -1402,6 +1479,7 @@ node_manage_menu() {
       8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
       11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
       14) hop_menu ;; 15) node_flag_menu ;; 16) toggle_extra snell ;;
+      17) sub_https_menu ;;
       0) return ;; *) warn "无效选择" ;;
     esac
     pause
