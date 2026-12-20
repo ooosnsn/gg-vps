@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.6"
+VERSION="2.0.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -444,10 +444,13 @@ docker_pick() { # 输出容器名
   [ -n "$name" ] || return 1
   echo "$name"
 }
-docker_uninstall() { # 卸载 Docker 本体
+docker_uninstall() { # 卸载 Docker 本体（同科技lion 20：删全部容器/镜像/网络/卷+卸包）
   need_root || return
   has docker || { warn "Docker 未安装"; return; }
-  confirm "卸载 Docker？所有容器将停止" || return
+  confirm "确定卸载 Docker 环境吗？全部容器/镜像/网络/数据卷都会删除" || return
+  docker ps -a -q 2>/dev/null | xargs -r docker rm -f
+  docker images -q 2>/dev/null | xargs -r docker rmi -f
+  docker network prune -f; docker volume prune -f
   systemctl stop docker docker.socket containerd 2>/dev/null
   systemctl disable docker docker.socket containerd 2>/dev/null
   if has apt-get; then
@@ -455,73 +458,159 @@ docker_uninstall() { # 卸载 Docker 本体
     DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null
   elif has dnf; then dnf remove -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker 2>/dev/null
   elif has yum; then yum remove -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker 2>/dev/null; fi
-  if confirm "同时删除 /var/lib/docker 全部数据（镜像/容器/数据卷，不可恢复）？"; then
-    rm -rf /var/lib/docker /var/lib/containerd /etc/docker
-    ok "Docker 已卸载，数据已删除"
-  else
-    ok "Docker 已卸载，/var/lib/docker 数据保留"
-  fi
+  rm -f /etc/docker/daemon.json
+  ok "Docker 已卸载"
 }
-
-docker_menu() { # 科技lion风格：一屏列容器，输序号进操作，全程只输数字
+docker_status() {
+  docker -v; docker compose version 2>/dev/null
+  echo; msg "Docker镜像: $(docker images -q 2>/dev/null | wc -l)"; docker image ls
+  echo; msg "Docker容器: $(docker ps -a -q 2>/dev/null | wc -l)"; docker ps -a
+  echo; msg "Docker卷: $(docker volume ls -q 2>/dev/null | wc -l)"; docker volume ls
+  echo; msg "Docker网络: $(docker network ls -q 2>/dev/null | wc -l)"; docker network ls
+}
+docker_pick_list() { # $1=列表命令输出(每行一项) 显示编号并读选择，输出选中项
+  local items=() line i=0
+  while IFS= read -r line; do [ -n "$line" ] && items+=("$line"); done
+  [ "${#items[@]}" -eq 0 ] && return 1
+  for line in "${items[@]}"; do i=$((i+1)); printf '  [%d] %s\n' "$i" "$line" >&2; done
+  local c; read -r -p "请输入序号（0=返回）: " c || return 1
+  case "$c" in ''|*[!0-9]*|0) return 1 ;; esac
+  [ "$c" -le "${#items[@]}" ] || return 1
+  echo "${items[$((c-1))]}"
+}
+docker_ps_menu() { # 3. 容器管理
   while :; do
-    title "Docker 管理"
-    if ! has docker; then
-      msg "Docker 未安装"
-      msg "1. 安装 Docker"
-      msg "0. 返回"
-      local c; read -r -p "请输入数字 :" c || return
-      case "$c" in 1) docker_install ;; 0) return ;; *) warn "无效选择" ;; esac
-      pause; continue
-    fi
-    local names=() i=0 line
-    while IFS= read -r line; do names+=("$line"); done < <(docker ps -a --format '{{.Names}}' 2>/dev/null)
-    if [ "${#names[@]}" -eq 0 ]; then msg "（没有容器）"
-    else
-      docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | while IFS=$'\t' read -r n st pt; do
-        i=$((i+1)); printf '  [%d] %-20s %-28s %s\n' "$i" "$n" "$st" "$pt"
-      done
-    fi
-    sep
-    msg "输入容器序号管理该容器"
-    msg "90. 镜像列表    91. 清理无用镜像/容器    92. 安装/更新 Docker    93. 卸载 Docker"
-    msg "0. 返回"
-    local c; read -r -p "请输入数字 :" c || return
+    title "Docker容器管理"
+    local name
+    name=$(docker ps -a --format '{{.Names}}  {{.Status}}  {{.Ports}}' 2>/dev/null | docker_pick_list) || return
+    name=${name%% *}
+    while :; do
+      title "容器：$name"
+      docker ps -a --filter "name=^${name}$" --format '状态: {{.Status}}  镜像: {{.Image}}  端口: {{.Ports}}'
+      msg "1. 启动"; msg "2. 停止"; msg "3. 重启"
+      msg "4. 查看日志（Ctrl+C 退出）"; msg "5. 删除容器【数据卷保留】"; msg "0. 返回"
+      local c; read -r -p "请输入你的选择: " c || return
+      case "$c" in
+        1) docker start "$name" ;; 2) docker stop "$name" ;; 3) docker restart "$name" ;;
+        4) docker logs --tail 100 -f "$name" ;;
+        5) confirm "删除容器 $name？" && { docker rm -f "$name" && ok "已删除 $name"; break; } ;;
+        0) break ;; *) warn "无效的输入!" ;;
+      esac
+      pause
+    done
+  done
+}
+docker_image_menu() { # 4. 镜像管理
+  while :; do
+    title "Docker镜像管理"
+    local img
+    img=$(docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}  {{.ID}}' 2>/dev/null | docker_pick_list) || return
+    img=${img%% *}
+    confirm "删除镜像 $img？" && docker rmi "$img"
+    pause
+  done
+}
+docker_network_menu() { # 5. 网络管理
+  while :; do
+    title "Docker网络管理"
+    docker network ls
+    msg "1. 创建网络"; msg "2. 删除网络"; msg "0. 返回"
+    local c n; read -r -p "请输入你的选择: " c || return
     case "$c" in
-      0) return ;;
-      90) docker images ;;
-      91) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
-      92) docker_install ;;
-      93) docker_uninstall ;;
-      ''|*[!0-9]*) warn "无效选择" ;;
-      *)
-        if [ "$c" -ge 1 ] && [ "$c" -le "${#names[@]}" ]; then
-          docker_container_menu "${names[$((c-1))]}"
-        else warn "没有这个序号"; fi ;;
+      1) read -r -p "网络名称: " n; [ -n "$n" ] && docker network create "$n" ;;
+      2) n=$(docker network ls --format '{{.Name}}' | docker_pick_list) && confirm "删除网络 $n？" && docker network rm "$n" ;;
+      0) return ;; *) warn "无效的输入!" ;;
     esac
     pause
   done
 }
-docker_container_menu() { # 单个容器操作，输数字
-  local name="$1"
+docker_volume_menu() { # 6. 卷管理
   while :; do
-    title "容器：$name"
-    docker ps -a --filter "name=^${name}$" --format '状态: {{.Status}}  镜像: {{.Image}}  端口: {{.Ports}}'
-    msg "1. 启动"
-    msg "2. 停止"
-    msg "3. 重启"
-    msg "4. 查看日志（Ctrl+C 退出）"
-    msg "5. 删除容器【卸载，数据卷保留】"
-    msg "0. 返回"
-    local c; read -r -p "请输入数字 :" c || return
+    title "Docker卷管理"
+    local v
+    v=$(docker volume ls --format '{{.Name}}' 2>/dev/null | docker_pick_list) || return
+    confirm "删除数据卷 $v？（数据不可恢复）" && docker volume rm "$v"
+    pause
+  done
+}
+docker_daemon_set() { # 写 daemon.json 键值并重启 docker（python3 改 JSON）
+  need_root || return
+  mkdir -p /etc/docker
+  python3 - "$1" "$2" <<'PYEOF'
+import json,sys,os
+p='/etc/docker/daemon.json'
+d={}
+if os.path.exists(p):
+    try: d=json.load(open(p))
+    except Exception: d={}
+k,v=sys.argv[1],sys.argv[2]
+if v=='__DELETE__': d.pop(k,None)
+elif v in ('true','false'): d[k]=(v=='true')
+elif v.startswith('['): d[k]=json.loads(v)
+else: d[k]=v
+json.dump(d,open(p,'w'),indent=2)
+print(open(p).read())
+PYEOF
+  systemctl restart docker && ok "Docker 已重启，配置生效"
+}
+docker_mirror_menu() { # 8. 更换Docker源
+  title "更换Docker源"
+  msg "1. 官方源（清除加速）"
+  msg "2. DockerProxy 加速"
+  msg "3. 1ms 加速"
+  msg "0. 返回"
+  local c; read -r -p "请输入你的选择: " c || return
+  case "$c" in
+    1) docker_daemon_set registry-mirrors __DELETE__ ;;
+    2) docker_daemon_set registry-mirrors '["https://dockerproxy.net"]' ;;
+    3) docker_daemon_set registry-mirrors '["https://docker.1ms.run"]' ;;
+    0) return ;; *) warn "无效的输入!" ;;
+  esac
+}
+docker_menu() { # 同科技lion Docker管理布局与编号
+  while :; do
+    title "Docker管理"
+    has docker && docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | head -15 || msg "Docker 未安装"
+    sep
+    msg "1.   安装更新Docker环境 ★"
+    sep
+    msg "2.   查看Docker全局状态 ★"
+    sep
+    msg "3.   Docker容器管理 ★"
+    msg "4.   Docker镜像管理"
+    msg "5.   Docker网络管理"
+    msg "6.   Docker卷管理"
+    sep
+    msg "7.   清理无用的docker容器和镜像网络数据卷"
+    sep
+    msg "8.   更换Docker源"
+    msg "9.   编辑daemon.json文件"
+    sep
+    msg "11.  开启Docker-ipv6访问"
+    msg "12.  关闭Docker-ipv6访问"
+    sep
+    msg "19.  备份Docker环境（打包 /var/lib/docker）"
+    msg "20.  卸载Docker环境"
+    sep
+    msg "0.   返回主菜单"
+    sep
+    local c; read -r -p "请输入你的选择: " c || return
     case "$c" in
-      1) docker start "$name" ;;
-      2) docker stop "$name" ;;
-      3) docker restart "$name" ;;
-      4) docker logs --tail 100 -f "$name" ;;
-      5) confirm "删除容器 $name？（强制停止并删除，数据卷保留）" && { docker rm -f "$name" && ok "已删除 $name"; return; } ;;
+      1) docker_install ;;
+      2) has docker && docker_status || warn "先安装 Docker" ;;
+      3) has docker && docker_ps_menu || warn "先安装 Docker" ;;
+      4) has docker && docker_image_menu || warn "先安装 Docker" ;;
+      5) has docker && docker_network_menu || warn "先安装 Docker" ;;
+      6) has docker && docker_volume_menu || warn "先安装 Docker" ;;
+      7) need_root && confirm "清理无用的容器/镜像/网络/数据卷？" && docker system prune -a --volumes -f ;;
+      8) has docker && docker_mirror_menu || warn "先安装 Docker" ;;
+      9) need_root && { mkdir -p /etc/docker; [ -f /etc/docker/daemon.json ] || echo '{}' > /etc/docker/daemon.json; ${EDITOR:-nano} /etc/docker/daemon.json; confirm "重启 Docker 使配置生效？" && systemctl restart docker; } ;;
+      11) docker_daemon_set ipv6 true ;;
+      12) docker_daemon_set ipv6 false ;;
+      19) need_root && confirm "打包备份 /var/lib/docker 到 /root/docker-backup.tar.gz？" && { systemctl stop docker; tar -czf /root/docker-backup.tar.gz -C /var/lib docker; systemctl start docker; ok "备份完成 /root/docker-backup.tar.gz"; } ;;
+      20) docker_uninstall ;;
       0) return ;;
-      *) warn "无效选择" ;;
+      *) warn "无效的输入!" ;;
     esac
     pause
   done
