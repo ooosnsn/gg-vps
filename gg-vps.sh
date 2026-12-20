@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.5"
+VERSION="2.0.6"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -2094,6 +2094,7 @@ self_update() {
   local newver; newver=$(grep -m1 '^VERSION=' "$tmp" | cut -d'"' -f2)
   local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
   install -m 755 "$tmp" "$self" && install -m 755 "$tmp" "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
+  "$self" regen >/dev/null 2>&1 # 更新后自动重新生成订阅文件（新配置立即生效）
   rm -f "$tmp"
   if [ "$newver" = "$VERSION" ]; then ok "已是最新版 v$VERSION"
   else ok "更新完成：v$VERSION → v$newver，输入 gg 打开菜单"; fi
@@ -2147,6 +2148,7 @@ case "${1:-menu}" in
   menu) main_menu ;;
   info) sys_info ;;
   nodes) show_links ;;
+  regen) load_state; [ -n "${UUID:-}" ] && write_links ;; # 隐藏：重新生成链接/订阅文件
   restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
   dd) dd_menu ;;
   yg) yg_menu ;;
