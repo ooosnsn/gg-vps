@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.7.1"
+VERSION="1.7.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -631,30 +631,30 @@ write_links() { # 生成全部节点链接 + base64 订阅
   [ -n "${HY2_HOP:-}" ] && mport="&mport=$HY2_HOP"   # HY2 端口跳跃范围（TUIC 链接不带 mport，见端口跳跃菜单说明）
   case "$ip" in *:*) host="[$ip]" ;; esac   # IPv6 加括号
   {
-    echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#${fp}gg-Reality"
-    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#${fp}gg-Hysteria2"
-    echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}gg-TUIC"
+    echo "vless://$UUID@$host:$PORT_REALITY?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$REALITY_PUB&sid=$SHORT_ID&type=tcp#${fp}Reality"
+    echo "hysteria2://$PASSWORD@$host:$PORT_HY2?sni=$CERT_CN&insecure=1$pin$mport#${fp}Hysteria2"
+    echo "tuic://$UUID:$PASSWORD@$host:$PORT_TUIC?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}TUIC"
     # TUIC 链接无 mport 字段：跳跃开启时额外生成一个范围内端口的节点，客户端直接选它
     if [ -n "${TUIC_HOP:-}" ]; then
-      echo "tuic://$UUID:$PASSWORD@$host:${TUIC_HOP%%-*}?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}gg-TUIC-跳跃${TUIC_HOP}"
+      echo "tuic://$UUID:$PASSWORD@$host:${TUIC_HOP%%-*}?sni=$CERT_CN&congestion_control=bbr&alpn=h3&allow_insecure=1#${fp}TUIC-跳跃${TUIC_HOP}"
     fi
     if [ -n "${ARGO_DOMAIN:-}" ]; then
-      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}gg-VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
+      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}VMess-Argo\",\"add\":\"$ARGO_DOMAIN\",\"port\":\"443\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"$ARGO_DOMAIN\",\"path\":\"$WS_PATH\",\"tls\":\"tls\",\"sni\":\"$ARGO_DOMAIN\"}"
     else
-      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}gg-VMess-WS\",\"add\":\"$ip\",\"port\":\"$PORT_VMESS\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"\",\"path\":\"$WS_PATH\",\"tls\":\"\",\"sni\":\"\"}"
+      vmess_json="{\"v\":\"2\",\"ps\":\"${pp}VMess-WS\",\"add\":\"$ip\",\"port\":\"$PORT_VMESS\",\"id\":\"$UUID\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"\",\"path\":\"$WS_PATH\",\"tls\":\"\",\"sni\":\"\"}"
     fi
     echo "vmess://$(printf '%s' "$vmess_json" | base64 -w0)"
     [ "$ENABLE_ANYTLS" = 1 ] && \
-      echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#${fp}gg-AnyTLS"
+      echo "anytls://$PASSWORD@$host:$PORT_ANYTLS?sni=$CERT_CN&insecure=1#${fp}AnyTLS"
     [ "$ENABLE_SS" = 1 ] && \
-      echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}gg-SS2022"
+      echo "ss://$(printf '%s' "2022-blake3-aes-128-gcm:$SS_PASSWORD" | base64 -w0)@$host:$PORT_SS#${fp}SS2022"
     if [ "$ENABLE_SNELL" = 1 ]; then
       # 小火箭格式（fscarmen 实测写法）：base64("chacha20-ietf-poly1305:PSK@host:port")，明文 PSK@host 导入后密码为空
       local snell_b64; snell_b64=$(printf 'chacha20-ietf-poly1305:%s@%s:%s' "$SNELL_PSK" "$host" "$PORT_SNELL" | base64 -w0)
-      echo "snell://$snell_b64?tfo=1&version=6&reuse=1&mode=default&udp=1#${fp}gg-Snell-v6"
+      echo "snell://$snell_b64?tfo=1&version=6&reuse=1&mode=default&udp=1#${fp}Snell-v6"
     fi
     [ "$ENABLE_SOCKS" = 1 ] && \
-      echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
+      echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}Socks5"
   } >"$LINKS"
   base64 -w0 "$LINKS" >"$SUBFILE"; echo >>"$SUBFILE"
   write_clash "$ip" "$pp"
@@ -682,7 +682,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
     echo "  enhanced-mode: fake-ip"
     echo "  nameserver: [https://dns.google/dns-query, https://cloudflare-dns.com/dns-query]"
     echo "proxies:"
-    echo "  - name: \"${pp}gg-Reality\""
+    echo "  - name: \"${pp}Reality\""
     echo "    type: vless"
     echo "    server: $ip"
     echo "    port: $PORT_REALITY"
@@ -696,7 +696,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
     echo "    reality-opts:"
     echo "      public-key: $REALITY_PUB"
     echo "      short-id: $SHORT_ID"
-    echo "  - name: \"${pp}gg-Hysteria2\""
+    echo "  - name: \"${pp}Hysteria2\""
     echo "    type: hysteria2"
     echo "    server: $ip"
     echo "    port: $PORT_HY2"
@@ -705,7 +705,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
     echo "    sni: $CERT_CN"
     echo "    skip-cert-verify: true"
     [ -n "$pin_yaml" ] && echo "$pin_yaml"
-    echo "  - name: \"${pp}gg-TUIC\""
+    echo "  - name: \"${pp}TUIC\""
     echo "    type: tuic"
     echo "    server: $ip"
     echo "    port: $PORT_TUIC"
@@ -716,7 +716,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
     echo "    skip-cert-verify: true"
     echo "    congestion-controller: bbr"
     if [ -n "${ARGO_DOMAIN:-}" ]; then
-      echo "  - name: \"${pp}gg-VMess-Argo\""
+      echo "  - name: \"${pp}VMess-Argo\""
       echo "    type: vmess"
       echo "    server: $ARGO_DOMAIN"
       echo "    port: 443"
@@ -730,7 +730,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
       echo "      path: $WS_PATH"
       echo "      headers: {Host: $ARGO_DOMAIN}"
     else
-      echo "  - name: \"${pp}gg-VMess-WS\""
+      echo "  - name: \"${pp}VMess-WS\""
       echo "    type: vmess"
       echo "    server: $ip"
       echo "    port: $PORT_VMESS"
@@ -742,7 +742,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
       echo "      path: $WS_PATH"
     fi
     if [ "$ENABLE_ANYTLS" = 1 ]; then
-      echo "  - name: \"${pp}gg-AnyTLS\""
+      echo "  - name: \"${pp}AnyTLS\""
       echo "    type: anytls"
       echo "    server: $ip"
       echo "    port: $PORT_ANYTLS"
@@ -752,7 +752,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
       echo "    udp: true"
     fi
     if [ "$ENABLE_SS" = 1 ]; then
-      echo "  - name: \"${pp}gg-SS2022\""
+      echo "  - name: \"${pp}SS2022\""
       echo "    type: ss"
       echo "    server: $ip"
       echo "    port: $PORT_SS"
@@ -761,7 +761,7 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
       echo "    udp: true"
     fi
     if [ "$ENABLE_SOCKS" = 1 ]; then
-      echo "  - name: \"${pp}gg-Socks5\""
+      echo "  - name: \"${pp}Socks5\""
       echo "    type: socks5"
       echo "    server: $ip"
       echo "    port: $PORT_SOCKS"
@@ -773,13 +773,13 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
     echo "  - name: GG"
     echo "    type: select"
     echo "    proxies:"
-    echo "      - \"${pp}gg-Reality\""
-    echo "      - \"${pp}gg-Hysteria2\""
-    echo "      - \"${pp}gg-TUIC\""
-    [ -n "${ARGO_DOMAIN:-}" ] && echo "      - \"${pp}gg-VMess-Argo\"" || echo "      - \"${pp}gg-VMess-WS\""
-    [ "$ENABLE_ANYTLS" = 1 ] && echo "      - \"${pp}gg-AnyTLS\""
-    [ "$ENABLE_SS" = 1 ] && echo "      - \"${pp}gg-SS2022\""
-    [ "$ENABLE_SOCKS" = 1 ] && echo "      - \"${pp}gg-Socks5\""
+    echo "      - \"${pp}Reality\""
+    echo "      - \"${pp}Hysteria2\""
+    echo "      - \"${pp}TUIC\""
+    [ -n "${ARGO_DOMAIN:-}" ] && echo "      - \"${pp}VMess-Argo\"" || echo "      - \"${pp}VMess-WS\""
+    [ "$ENABLE_ANYTLS" = 1 ] && echo "      - \"${pp}AnyTLS\""
+    [ "$ENABLE_SS" = 1 ] && echo "      - \"${pp}SS2022\""
+    [ "$ENABLE_SOCKS" = 1 ] && echo "      - \"${pp}Socks5\""
     echo "rules:"
     echo "  - MATCH,GG"
   } >"$CLASHFILE"
@@ -791,36 +791,36 @@ write_sbox_client() { # sing-box 客户端订阅 sbox.json（含 Snell v6）
   [ -f "$CERT_DIR/cert.pem" ] && pin_b64=$(openssl x509 -in "$CERT_DIR/cert.pem" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | openssl dgst -sha256 -binary 2>/dev/null | base64 -w0)
   [ -n "$pin_b64" ] && pin_json=",\"certificate_public_key_sha256\":[\"$pin_b64\"]"
   local obs="" tags=""
-  obs="$obs{\"type\":\"vless\",\"tag\":\"${pp}gg-Reality\",\"server\":\"$ip\",\"server_port\":$PORT_REALITY,\"uuid\":\"$UUID\",\"flow\":\"xtls-rprx-vision\",\"tls\":{\"enabled\":true,\"server_name\":\"$SNI\",\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},\"reality\":{\"enabled\":true,\"public_key\":\"$REALITY_PUB\",\"short_id\":\"$SHORT_ID\"}}}"
-  tags="$tags\"${pp}gg-Reality\""
+  obs="$obs{\"type\":\"vless\",\"tag\":\"${pp}Reality\",\"server\":\"$ip\",\"server_port\":$PORT_REALITY,\"uuid\":\"$UUID\",\"flow\":\"xtls-rprx-vision\",\"tls\":{\"enabled\":true,\"server_name\":\"$SNI\",\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},\"reality\":{\"enabled\":true,\"public_key\":\"$REALITY_PUB\",\"short_id\":\"$SHORT_ID\"}}}"
+  tags="$tags\"${pp}Reality\""
   local hy2ports=""
   [ -n "${HY2_HOP:-}" ] && hy2ports=",\"server_ports\":[\"${HY2_HOP%%-*}:${HY2_HOP##*-}\"]"
-  obs="$obs,{\"type\":\"hysteria2\",\"tag\":\"${pp}gg-Hysteria2\",\"server\":\"$ip\",\"server_port\":$PORT_HY2$hy2ports,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true$pin_json}}"
-  tags="$tags,\"${pp}gg-Hysteria2\""
-  obs="$obs,{\"type\":\"tuic\",\"tag\":\"${pp}gg-TUIC\",\"server\":\"$ip\",\"server_port\":$PORT_TUIC,\"uuid\":\"$UUID\",\"password\":\"$PASSWORD\",\"congestion_control\":\"bbr\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true,\"alpn\":[\"h3\"]}}"
-  tags="$tags,\"${pp}gg-TUIC\""
+  obs="$obs,{\"type\":\"hysteria2\",\"tag\":\"${pp}Hysteria2\",\"server\":\"$ip\",\"server_port\":$PORT_HY2$hy2ports,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true$pin_json}}"
+  tags="$tags,\"${pp}Hysteria2\""
+  obs="$obs,{\"type\":\"tuic\",\"tag\":\"${pp}TUIC\",\"server\":\"$ip\",\"server_port\":$PORT_TUIC,\"uuid\":\"$UUID\",\"password\":\"$PASSWORD\",\"congestion_control\":\"bbr\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true,\"alpn\":[\"h3\"]}}"
+  tags="$tags,\"${pp}TUIC\""
   if [ -n "${ARGO_DOMAIN:-}" ]; then
-    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}gg-VMess-Argo\",\"server\":\"$ARGO_DOMAIN\",\"server_port\":443,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\",\"headers\":{\"Host\":\"$ARGO_DOMAIN\"}},\"tls\":{\"enabled\":true,\"server_name\":\"$ARGO_DOMAIN\"}}"
-    tags="$tags,\"${pp}gg-VMess-Argo\""
+    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}VMess-Argo\",\"server\":\"$ARGO_DOMAIN\",\"server_port\":443,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\",\"headers\":{\"Host\":\"$ARGO_DOMAIN\"}},\"tls\":{\"enabled\":true,\"server_name\":\"$ARGO_DOMAIN\"}}"
+    tags="$tags,\"${pp}VMess-Argo\""
   else
-    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}gg-VMess-WS\",\"server\":\"$ip\",\"server_port\":$PORT_VMESS,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\"}}"
-    tags="$tags,\"${pp}gg-VMess-WS\""
+    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}VMess-WS\",\"server\":\"$ip\",\"server_port\":$PORT_VMESS,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\"}}"
+    tags="$tags,\"${pp}VMess-WS\""
   fi
   if [ "$ENABLE_ANYTLS" = 1 ]; then
-    obs="$obs,{\"type\":\"anytls\",\"tag\":\"${pp}gg-AnyTLS\",\"server\":\"$ip\",\"server_port\":$PORT_ANYTLS,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true}}"
-    tags="$tags,\"${pp}gg-AnyTLS\""
+    obs="$obs,{\"type\":\"anytls\",\"tag\":\"${pp}AnyTLS\",\"server\":\"$ip\",\"server_port\":$PORT_ANYTLS,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true}}"
+    tags="$tags,\"${pp}AnyTLS\""
   fi
   if [ "$ENABLE_SS" = 1 ]; then
-    obs="$obs,{\"type\":\"shadowsocks\",\"tag\":\"${pp}gg-SS2022\",\"server\":\"$ip\",\"server_port\":$PORT_SS,\"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"$SS_PASSWORD\"}"
-    tags="$tags,\"${pp}gg-SS2022\""
+    obs="$obs,{\"type\":\"shadowsocks\",\"tag\":\"${pp}SS2022\",\"server\":\"$ip\",\"server_port\":$PORT_SS,\"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"$SS_PASSWORD\"}"
+    tags="$tags,\"${pp}SS2022\""
   fi
   if [ "$ENABLE_SNELL" = 1 ]; then
-    obs="$obs,{\"type\":\"snell\",\"tag\":\"${pp}gg-Snell-v6\",\"server\":\"$ip\",\"server_port\":$PORT_SNELL,\"version\":6,\"psk\":\"$SNELL_PSK\",\"mode\":\"default\"}"
-    tags="$tags,\"${pp}gg-Snell-v6\""
+    obs="$obs,{\"type\":\"snell\",\"tag\":\"${pp}Snell-v6\",\"server\":\"$ip\",\"server_port\":$PORT_SNELL,\"version\":6,\"psk\":\"$SNELL_PSK\",\"mode\":\"default\"}"
+    tags="$tags,\"${pp}Snell-v6\""
   fi
   if [ "$ENABLE_SOCKS" = 1 ]; then
-    obs="$obs,{\"type\":\"socks\",\"tag\":\"${pp}gg-Socks5\",\"server\":\"$ip\",\"server_port\":$PORT_SOCKS,\"version\":\"5\",\"username\":\"$SOCKS_USER\",\"password\":\"$SOCKS_PASS\"}"
-    tags="$tags,\"${pp}gg-Socks5\""
+    obs="$obs,{\"type\":\"socks\",\"tag\":\"${pp}Socks5\",\"server\":\"$ip\",\"server_port\":$PORT_SOCKS,\"version\":\"5\",\"username\":\"$SOCKS_USER\",\"password\":\"$SOCKS_PASS\"}"
+    tags="$tags,\"${pp}Socks5\""
   fi
   cat >"$SBOXFILE" <<EOF
 {
@@ -828,7 +828,7 @@ write_sbox_client() { # sing-box 客户端订阅 sbox.json（含 Snell v6）
   "dns": {"servers": [{"type": "udp", "tag": "local", "server": "223.5.5.5"}, {"type": "https", "tag": "google", "server": "dns.google", "domain_resolver": "local", "detour": "GG"}], "strategy": "ipv4_only", "final": "google"},
   "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}],
   "outbounds": [
-    {"type": "selector", "tag": "GG", "outbounds": [$tags], "default": "${pp}gg-Reality"},
+    {"type": "selector", "tag": "GG", "outbounds": [$tags], "default": "${pp}Reality"},
     $obs,
     {"type": "direct", "tag": "direct"}
   ],
