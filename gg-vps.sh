@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.8.6"
+VERSION="1.8.7"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -710,7 +710,7 @@ write_links() { # 生成全部节点链接 + base64 订阅
 }
 write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，不放入）
   local ip="$1" pp="$2" pin_yaml=""
-  local pin; pin=$(cert_fingerprint)
+  local pin; pin=$(cert_fingerprint | sed 's/%3A/:/g') # Clash fingerprint 要原始冒号格式，不能用链接的 %3A 编码
   [ -n "$pin" ] && pin_yaml="    fingerprint: "$pin""
   {
     echo "mixed-port: 7890"
