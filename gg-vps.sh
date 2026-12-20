@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.2"
+VERSION="1.9.3"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1153,7 +1153,7 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload; systemctl enable --now gg-sub
+  systemctl daemon-reload; systemctl enable gg-sub >/dev/null 2>&1; systemctl restart gg-sub
   has ufw && ufw status 2>/dev/null | grep -q 'Status: active' && ufw allow "$SUB_PORT/tcp" >/dev/null
   ok "订阅服务已开启（端口 $SUB_PORT）"
 }
