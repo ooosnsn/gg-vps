@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.0"
+VERSION="1.9.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1192,7 +1192,8 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
     confirm "解析还没生效，仍继续？" || return
   fi
   if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
-  if has nginx && svc_active nginx; then
+  if has nginx && { svc_active nginx || pgrep -x nginx >/dev/null 2>&1; }; then
+    systemctl disable --now caddy 2>/dev/null   # 防之前误装的 Caddy 抢 80/443
     msg "检测到 nginx 在运行，走 nginx 反代 + certbot 自动证书"
     mkdir -p /etc/nginx/conf.d
     cat >/etc/nginx/conf.d/gg-sub.conf <<EOF
@@ -1206,7 +1207,7 @@ server {
 }
 EOF
     nginx -t >/dev/null 2>&1 || { err "nginx 配置校验失败，已回滚"; rm -f /etc/nginx/conf.d/gg-sub.conf; return; }
-    systemctl reload nginx
+    systemctl reload nginx 2>/dev/null || nginx -s reload
     has certbot || pkg_install certbot python3-certbot-nginx || { err "certbot 安装失败"; return; }
     certbot --nginx -d "$domain" --non-interactive --agree-tos --register-unsafely-without-email --redirect \
       || { err "证书申请失败：查域名解析/80端口是否放行，稍后重试本菜单"; return; }
