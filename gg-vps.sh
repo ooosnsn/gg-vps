@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.4"
+VERSION="2.0.5"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -950,19 +950,36 @@ write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，�
       echo "    password: $SOCKS_PASS"
       echo "    udp: true"
     fi
+    # 三个基础代理组（同 Clash Verge 常用配置）：负载均衡 / 自动选择 / 选择代理节点
+    local names=("${pp}Reality" "${pp}Hysteria2" "${pp}TUIC")
+    [ -n "${ARGO_DOMAIN:-}" ] && names+=("${pp}VMess-Argo") || names+=("${pp}VMess-WS")
+    [ "$ENABLE_ANYTLS" = 1 ] && names+=("${pp}AnyTLS")
+    [ "$ENABLE_SS" = 1 ] && names+=("${pp}SS2022")
+    [ "$ENABLE_SOCKS" = 1 ] && names+=("${pp}Socks5")
     echo "proxy-groups:"
-    echo "  - name: GG"
+    echo "  - name: 负载均衡"
+    echo "    type: load-balance"
+    echo "    strategy: consistent-hashing"
+    echo "    url: https://www.gstatic.com/generate_204"
+    echo "    interval: 300"
+    echo "    proxies:"
+    for n in "${names[@]}"; do echo "      - \"$n\""; done
+    echo "  - name: 自动选择"
+    echo "    type: url-test"
+    echo "    url: https://www.gstatic.com/generate_204"
+    echo "    interval: 300"
+    echo "    tolerance: 50"
+    echo "    proxies:"
+    for n in "${names[@]}"; do echo "      - \"$n\""; done
+    echo "  - name: 🌐选择代理节点"
     echo "    type: select"
     echo "    proxies:"
-    echo "      - \"${pp}Reality\""
-    echo "      - \"${pp}Hysteria2\""
-    echo "      - \"${pp}TUIC\""
-    [ -n "${ARGO_DOMAIN:-}" ] && echo "      - \"${pp}VMess-Argo\"" || echo "      - \"${pp}VMess-WS\""
-    [ "$ENABLE_ANYTLS" = 1 ] && echo "      - \"${pp}AnyTLS\""
-    [ "$ENABLE_SS" = 1 ] && echo "      - \"${pp}SS2022\""
-    [ "$ENABLE_SOCKS" = 1 ] && echo "      - \"${pp}Socks5\""
+    echo "      - 自动选择"
+    echo "      - 负载均衡"
+    for n in "${names[@]}"; do echo "      - \"$n\""; done
+    echo "      - DIRECT"
     echo "rules:"
-    echo "  - MATCH,GG"
+    echo "  - MATCH,🌐选择代理节点"
   } >"$CLASHFILE"
 }
 write_sbox_client() { # sing-box 客户端订阅 sbox.json（含 Snell v6）
