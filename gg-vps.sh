@@ -10,13 +10,15 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.6.2"
+VERSION="1.7.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
 STATE="$GGBOX_DIR/state.env"
 LINKS="$GGBOX_DIR/links.txt"
 SUBFILE="$GGBOX_DIR/sub.txt"
+CLASHFILE="$GGBOX_DIR/clmi.yaml"   # Clash/Mihomo 订阅
+SBOXFILE="$GGBOX_DIR/sbox.json"    # sing-box 客户端订阅
 CERT_DIR="$GGBOX_DIR/cert"
 BACKUP_DIR="${GG_BACKUP_DIR:-/root/ggbox-backups}"
 if [ "$GGBOX_DIR" != "/etc/ggbox" ]; then DD_DIR="${GG_DD_DIR:-$GGBOX_DIR/dd}"
@@ -114,7 +116,7 @@ rand_str() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-16}"; }
 rand_port() {
   local p
   while :; do
-    p=$((RANDOM % 50000 + 10000))
+    p=$(( ((RANDOM << 15) | RANDOM) % 64512 + 1024 ))  # 1024-65535 全范围随机
     if has ss && ss -tuln 2>/dev/null | grep -q ":$p "; then continue; fi
     echo "$p"; return
   done
@@ -655,17 +657,199 @@ write_links() { # 生成全部节点链接 + base64 订阅
       echo "socks://$(printf '%s' "$SOCKS_USER:$SOCKS_PASS" | base64 -w0)@$host:$PORT_SOCKS#${fp}gg-Socks5"
   } >"$LINKS"
   base64 -w0 "$LINKS" >"$SUBFILE"; echo >>"$SUBFILE"
-  chmod 600 "$LINKS" "$SUBFILE"
+  write_clash "$ip" "$pp"
+  write_sbox_client "$ip" "$pp"
+  chmod 600 "$LINKS" "$SUBFILE" "$CLASHFILE" "$SBOXFILE"
   # 订阅 HTTP 已开启时同步 www 副本（切免流/改端口后订阅链接内容自动最新）
   if [ -n "${SUB_TOKEN:-}" ] && [ -d "$GGBOX_DIR/www/$SUB_TOKEN" ]; then
     cp "$SUBFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sub.txt"
+    cp "$CLASHFILE" "$GGBOX_DIR/www/$SUB_TOKEN/clmi.yaml"
+    cp "$SBOXFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sbox.json"
   fi
+}
+write_clash() { # Clash/Mihomo 订阅 clmi.yaml（Snell v6 Mihomo 不支持，不放入）
+  local ip="$1" pp="$2" pin_yaml=""
+  local pin; pin=$(cert_fingerprint)
+  [ -n "$pin" ] && pin_yaml="    fingerprint: "$pin""
+  {
+    echo "mixed-port: 7890"
+    echo "allow-lan: false"
+    echo "mode: rule"
+    echo "log-level: info"
+    echo "ipv6: false"
+    echo "dns:"
+    echo "  enable: true"
+    echo "  enhanced-mode: fake-ip"
+    echo "  nameserver: [https://dns.google/dns-query, https://cloudflare-dns.com/dns-query]"
+    echo "proxies:"
+    echo "  - name: \"${pp}gg-Reality\""
+    echo "    type: vless"
+    echo "    server: $ip"
+    echo "    port: $PORT_REALITY"
+    echo "    uuid: $UUID"
+    echo "    network: tcp"
+    echo "    tls: true"
+    echo "    udp: true"
+    echo "    flow: xtls-rprx-vision"
+    echo "    servername: $SNI"
+    echo "    client-fingerprint: chrome"
+    echo "    reality-opts:"
+    echo "      public-key: $REALITY_PUB"
+    echo "      short-id: $SHORT_ID"
+    echo "  - name: \"${pp}gg-Hysteria2\""
+    echo "    type: hysteria2"
+    echo "    server: $ip"
+    echo "    port: $PORT_HY2"
+    [ -n "${HY2_HOP:-}" ] && echo "    ports: \"$HY2_HOP\""
+    echo "    password: $PASSWORD"
+    echo "    sni: $CERT_CN"
+    echo "    skip-cert-verify: true"
+    [ -n "$pin_yaml" ] && echo "$pin_yaml"
+    echo "  - name: \"${pp}gg-TUIC\""
+    echo "    type: tuic"
+    echo "    server: $ip"
+    echo "    port: $PORT_TUIC"
+    echo "    uuid: $UUID"
+    echo "    password: $PASSWORD"
+    echo "    sni: $CERT_CN"
+    echo "    alpn: [h3]"
+    echo "    skip-cert-verify: true"
+    echo "    congestion-controller: bbr"
+    if [ -n "${ARGO_DOMAIN:-}" ]; then
+      echo "  - name: \"${pp}gg-VMess-Argo\""
+      echo "    type: vmess"
+      echo "    server: $ARGO_DOMAIN"
+      echo "    port: 443"
+      echo "    uuid: $UUID"
+      echo "    alterId: 0"
+      echo "    cipher: auto"
+      echo "    network: ws"
+      echo "    tls: true"
+      echo "    servername: $ARGO_DOMAIN"
+      echo "    ws-opts:"
+      echo "      path: $WS_PATH"
+      echo "      headers: {Host: $ARGO_DOMAIN}"
+    else
+      echo "  - name: \"${pp}gg-VMess-WS\""
+      echo "    type: vmess"
+      echo "    server: $ip"
+      echo "    port: $PORT_VMESS"
+      echo "    uuid: $UUID"
+      echo "    alterId: 0"
+      echo "    cipher: auto"
+      echo "    network: ws"
+      echo "    ws-opts:"
+      echo "      path: $WS_PATH"
+    fi
+    if [ "$ENABLE_ANYTLS" = 1 ]; then
+      echo "  - name: \"${pp}gg-AnyTLS\""
+      echo "    type: anytls"
+      echo "    server: $ip"
+      echo "    port: $PORT_ANYTLS"
+      echo "    password: $PASSWORD"
+      echo "    sni: $CERT_CN"
+      echo "    skip-cert-verify: true"
+      echo "    udp: true"
+    fi
+    if [ "$ENABLE_SS" = 1 ]; then
+      echo "  - name: \"${pp}gg-SS2022\""
+      echo "    type: ss"
+      echo "    server: $ip"
+      echo "    port: $PORT_SS"
+      echo "    cipher: 2022-blake3-aes-128-gcm"
+      echo "    password: $SS_PASSWORD"
+      echo "    udp: true"
+    fi
+    if [ "$ENABLE_SOCKS" = 1 ]; then
+      echo "  - name: \"${pp}gg-Socks5\""
+      echo "    type: socks5"
+      echo "    server: $ip"
+      echo "    port: $PORT_SOCKS"
+      echo "    username: $SOCKS_USER"
+      echo "    password: $SOCKS_PASS"
+      echo "    udp: true"
+    fi
+    echo "proxy-groups:"
+    echo "  - name: GG"
+    echo "    type: select"
+    echo "    proxies:"
+    echo "      - \"${pp}gg-Reality\""
+    echo "      - \"${pp}gg-Hysteria2\""
+    echo "      - \"${pp}gg-TUIC\""
+    [ -n "${ARGO_DOMAIN:-}" ] && echo "      - \"${pp}gg-VMess-Argo\"" || echo "      - \"${pp}gg-VMess-WS\""
+    [ "$ENABLE_ANYTLS" = 1 ] && echo "      - \"${pp}gg-AnyTLS\""
+    [ "$ENABLE_SS" = 1 ] && echo "      - \"${pp}gg-SS2022\""
+    [ "$ENABLE_SOCKS" = 1 ] && echo "      - \"${pp}gg-Socks5\""
+    echo "rules:"
+    echo "  - MATCH,GG"
+  } >"$CLASHFILE"
+}
+write_sbox_client() { # sing-box 客户端订阅 sbox.json（含 Snell v6）
+  local ip="$1" pp="$2" pin_json=""
+  # sing-box 的 pin 要 base64 原始字节（不是冒号十六进制），从证书公钥现算
+  local pin_b64=""
+  [ -f "$CERT_DIR/cert.pem" ] && pin_b64=$(openssl x509 -in "$CERT_DIR/cert.pem" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | openssl dgst -sha256 -binary 2>/dev/null | base64 -w0)
+  [ -n "$pin_b64" ] && pin_json=",\"certificate_public_key_sha256\":[\"$pin_b64\"]"
+  local obs="" tags=""
+  obs="$obs{\"type\":\"vless\",\"tag\":\"${pp}gg-Reality\",\"server\":\"$ip\",\"server_port\":$PORT_REALITY,\"uuid\":\"$UUID\",\"flow\":\"xtls-rprx-vision\",\"tls\":{\"enabled\":true,\"server_name\":\"$SNI\",\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"},\"reality\":{\"enabled\":true,\"public_key\":\"$REALITY_PUB\",\"short_id\":\"$SHORT_ID\"}}}"
+  tags="$tags\"${pp}gg-Reality\""
+  local hy2ports=""
+  [ -n "${HY2_HOP:-}" ] && hy2ports=",\"server_ports\":[\"${HY2_HOP%%-*}:${HY2_HOP##*-}\"]"
+  obs="$obs,{\"type\":\"hysteria2\",\"tag\":\"${pp}gg-Hysteria2\",\"server\":\"$ip\",\"server_port\":$PORT_HY2$hy2ports,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true$pin_json}}"
+  tags="$tags,\"${pp}gg-Hysteria2\""
+  obs="$obs,{\"type\":\"tuic\",\"tag\":\"${pp}gg-TUIC\",\"server\":\"$ip\",\"server_port\":$PORT_TUIC,\"uuid\":\"$UUID\",\"password\":\"$PASSWORD\",\"congestion_control\":\"bbr\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true,\"alpn\":[\"h3\"]}}"
+  tags="$tags,\"${pp}gg-TUIC\""
+  if [ -n "${ARGO_DOMAIN:-}" ]; then
+    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}gg-VMess-Argo\",\"server\":\"$ARGO_DOMAIN\",\"server_port\":443,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\",\"headers\":{\"Host\":\"$ARGO_DOMAIN\"}},\"tls\":{\"enabled\":true,\"server_name\":\"$ARGO_DOMAIN\"}}"
+    tags="$tags,\"${pp}gg-VMess-Argo\""
+  else
+    obs="$obs,{\"type\":\"vmess\",\"tag\":\"${pp}gg-VMess-WS\",\"server\":\"$ip\",\"server_port\":$PORT_VMESS,\"uuid\":\"$UUID\",\"security\":\"auto\",\"transport\":{\"type\":\"ws\",\"path\":\"$WS_PATH\"}}"
+    tags="$tags,\"${pp}gg-VMess-WS\""
+  fi
+  if [ "$ENABLE_ANYTLS" = 1 ]; then
+    obs="$obs,{\"type\":\"anytls\",\"tag\":\"${pp}gg-AnyTLS\",\"server\":\"$ip\",\"server_port\":$PORT_ANYTLS,\"password\":\"$PASSWORD\",\"tls\":{\"enabled\":true,\"server_name\":\"$CERT_CN\",\"insecure\":true}}"
+    tags="$tags,\"${pp}gg-AnyTLS\""
+  fi
+  if [ "$ENABLE_SS" = 1 ]; then
+    obs="$obs,{\"type\":\"shadowsocks\",\"tag\":\"${pp}gg-SS2022\",\"server\":\"$ip\",\"server_port\":$PORT_SS,\"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"$SS_PASSWORD\"}"
+    tags="$tags,\"${pp}gg-SS2022\""
+  fi
+  if [ "$ENABLE_SNELL" = 1 ]; then
+    obs="$obs,{\"type\":\"snell\",\"tag\":\"${pp}gg-Snell-v6\",\"server\":\"$ip\",\"server_port\":$PORT_SNELL,\"version\":6,\"psk\":\"$SNELL_PSK\",\"mode\":\"default\"}"
+    tags="$tags,\"${pp}gg-Snell-v6\""
+  fi
+  if [ "$ENABLE_SOCKS" = 1 ]; then
+    obs="$obs,{\"type\":\"socks\",\"tag\":\"${pp}gg-Socks5\",\"server\":\"$ip\",\"server_port\":$PORT_SOCKS,\"version\":\"5\",\"username\":\"$SOCKS_USER\",\"password\":\"$SOCKS_PASS\"}"
+    tags="$tags,\"${pp}gg-Socks5\""
+  fi
+  cat >"$SBOXFILE" <<EOF
+{
+  "log": {"level": "info"},
+  "dns": {"servers": [{"type": "udp", "tag": "local", "server": "223.5.5.5"}, {"type": "https", "tag": "google", "server": "dns.google", "domain_resolver": "local", "detour": "GG"}], "strategy": "ipv4_only", "final": "google"},
+  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}],
+  "outbounds": [
+    {"type": "selector", "tag": "GG", "outbounds": [$tags], "default": "${pp}gg-Reality"},
+    $obs,
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {"rules": [{"action": "sniff"}, {"action": "resolve", "strategy": "ipv4_only"}], "final": "GG", "auto_detect_interface": true, "default_domain_resolver": "local"}
+}
+EOF
 }
 show_links() {
   [ -f "$LINKS" ] || { warn "尚未搭建节点"; return; }
   title "节点链接"; cat "$LINKS"
-  title "base64 订阅内容"; cat "$SUBFILE"
-  msg "文件位置：$LINKS / $SUBFILE"
+  load_state
+  if [ -n "${SUB_TOKEN:-}" ] && [ -n "${SUB_PORT:-}" ]; then
+    title "订阅地址（本地IP）"
+    msg "Clash/Mihomo本地IP订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/clmi.yaml"
+    msg "Sing-box本地IP订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sbox.json"
+    msg "聚合协议本地IP订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sub.txt"
+    warn "明文 HTTP + 随机 token，链接别外传；云厂商安全列表需放行 TCP $SUB_PORT"
+  else
+    title "base64 订阅内容"; cat "$SUBFILE"
+  fi
+  msg "文件位置：$LINKS / $SUBFILE / $CLASHFILE / $SBOXFILE"
 }
 install_service() {
   mkdir -p "$SYSTEMD_DIR"
@@ -742,6 +926,7 @@ build_nodes() {
   confirm "可选加 Snell v6？（Surge/小火箭新版，TCP，无 SNI 不能免流）" && ENABLE_SNELL=1
   save_state
   apply_nodes || return
+  sub_server_enable   # 默认生成订阅链接（Clash/Sing-box/聚合三份）
   show_links
   oracle_warn
 }
@@ -899,18 +1084,16 @@ EOF
     ok "Argo 域名：$domain（重启隧道域名会变，需重新取链接）"; show_links
   else warn "未取到隧道域名，看日志：journalctl -u gg-argo -n 50"; fi
 }
-sub_server_toggle() { # 订阅 HTTP 服务：随机 token 路径
-  need_root || return; load_state
-  if svc_active gg-sub; then
-    confirm "关闭订阅 HTTP 服务？" || return
-    systemctl disable --now gg-sub 2>/dev/null; ok "已关闭"; return
-  fi
-  [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
+sub_server_enable() { # 开启订阅 HTTP（随机 token 路径，三份订阅：clmi.yaml/sbox.json/sub.txt）
+  load_state
+  [ -f "$SUBFILE" ] || return 1
   SUB_PORT="${SUB_PORT:-$(rand_port)}"
   SUB_TOKEN="${SUB_TOKEN:-$(rand_str 24)}"
   save_state
   mkdir -p "$GGBOX_DIR/www/$SUB_TOKEN"
   cp "$SUBFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sub.txt"
+  cp "$CLASHFILE" "$GGBOX_DIR/www/$SUB_TOKEN/clmi.yaml" 2>/dev/null
+  cp "$SBOXFILE" "$GGBOX_DIR/www/$SUB_TOKEN/sbox.json" 2>/dev/null
   cat >"$SYSTEMD_DIR/gg-sub.service" <<EOF
 [Unit]
 Description=gg subscription http
@@ -923,8 +1106,16 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable --now gg-sub
   has ufw && ufw status 2>/dev/null | grep -q 'Status: active' && ufw allow "$SUB_PORT/tcp" >/dev/null
-  ok "订阅地址：http://$(node_ip):$SUB_PORT/$SUB_TOKEN/sub.txt"
-  warn "明文 HTTP + 随机 token，链接别外传；云厂商安全列表需放行 TCP $SUB_PORT"
+  ok "订阅服务已开启（端口 $SUB_PORT）"
+}
+sub_server_toggle() { # 订阅 HTTP 开关（搭建时默认自动开启）
+  need_root || return; load_state
+  if svc_active gg-sub; then
+    confirm "关闭订阅 HTTP 服务？" || return
+    systemctl disable --now gg-sub 2>/dev/null; ok "已关闭"; return
+  fi
+  [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
+  sub_server_enable && show_links
 }
 
 # ---------- 端口跳跃（HY2/TUIC） ----------
