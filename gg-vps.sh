@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.3"
+VERSION="1.9.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -456,6 +456,7 @@ docker_menu() {
     msg "6. 查看日志"
     msg "7. 镜像列表"
     msg "8. 清理无用镜像"
+    msg "9. 删除容器【卸载，数据卷保留】"
     msg "0. 返回"
     local c name; read -r -p "请输入数字 :" c || return
     case "$c" in
@@ -470,6 +471,9 @@ docker_menu() {
         esac ;;
       7) has docker && docker images ;;
       8) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
+      9) has docker || { warn "先安装 Docker"; pause; continue; }
+         name=$(docker_pick) || { pause; continue; }
+         confirm "删除容器 $name？（强制停止并删除，数据卷保留）" && docker rm -f "$name" && ok "已删除 $name" ;;
       0) return ;; *) warn "无效选择" ;;
     esac
     pause
