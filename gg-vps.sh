@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1332,9 +1332,13 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
     confirm "解析还没生效，仍继续？" || return
   fi
   if has ufw && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 2095/tcp >/dev/null; fi
-  # 80/443 被别的服务占（且不是 Caddy 自己）-> 不碰现有服务，走 Cloudflare 橙云模式
-  if ss -tln 2>/dev/null | grep -Eq ':(80|443) ' && ! svc_active caddy; then
-    msg "80/443 已被现有服务占用，不动它，走 Cloudflare 橙云模式"
+  # 443 被别的服务占（且不是 Caddy 自己）-> 不碰现有服务，走 Cloudflare 橙云模式
+  # 只有 80 被占、443 空闲 -> Caddy 只监听 443（TLS-ALPN 验证签证书），照样真证书
+  local busy80=0 busy443=0
+  ss -tln 2>/dev/null | grep -Eq ':80 ' && busy80=1
+  ss -tln 2>/dev/null | grep -Eq ':443 ' && busy443=1
+  if [ "$busy443" = 1 ] && ! svc_active caddy; then
+    msg "443 已被现有服务占用，不动它，走 Cloudflare 橙云模式"
     msg "订阅端口改到 2095（Cloudflare 代理支持的 HTTP 端口），HTTPS 由 Cloudflare 边缘提供"
     SUB_PORT=2095; save_state; sub_server_enable >/dev/null; load_state
     SUB_DOMAIN="$domain"; save_state
@@ -1342,10 +1346,15 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
     msg "改完订阅地址：https://$domain/$SUB_TOKEN/clmi.yaml"
     show_links; return
   fi
+  [ "$busy80" = 1 ] && ! svc_active caddy && msg "80 被占用、443 空闲：Caddy 只走 443 申请证书，不动现有服务"
   msg "走 Caddy 自动证书（自动申请+续期）"
   has caddy || pkg_install caddy || { err "Caddy 安装失败（该系统源可能没有 caddy 包）"; return; }
   mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
   sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+  if [ "$busy80" = 1 ] && ! grep -q 'auto_https' /etc/caddy/Caddyfile; then
+    # 80 被占：关掉 Caddy 的 HTTP 跳转服务器，只监听 443
+    printf '{\n    auto_https disable_redirects\n}\n' | cat - /etc/caddy/Caddyfile > /tmp/Caddyfile.gg && mv /tmp/Caddyfile.gg /etc/caddy/Caddyfile
+  fi
   cat >>/etc/caddy/Caddyfile <<EOF
 # gg-sub-begin
 $domain {
