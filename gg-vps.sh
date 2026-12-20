@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.7.2"
+VERSION="1.8.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -50,13 +50,14 @@ msg() { # 菜单行 "N. 文字" 自动美化：编号高亮，0 号灰显
   if [[ "$s" =~ ^([0-9]+)\.\ (.+)$ ]]; then
     local n="${BASH_REMATCH[1]}" t="${BASH_REMATCH[2]}"
     if [ "$n" = 0 ]; then printf '  %s[%s]%s %s%s%s\n' "$C_DIM" "$n" "$C_0" "$C_DIM" "$t" "$C_0"
-    else printf '  %s%s[%s]%s %s\n' "$C_BOLD" "$C_B" "$n" "$C_0" "$t"; fi
+    else printf '  %s%s[%s]%s %s%s%s\n' "$C_BOLD" "$C_B" "$n" "$C_0" "$C_Y" "$t" "$C_0"; fi
   else printf '%s\n' "$s"; fi
 }
 ok()   { printf '%s✔%s %s\n' "$C_G" "$C_0" "$*"; }
 warn() { printf '%s⚠%s %s\n' "$C_Y" "$C_0" "$*"; }
 err()  { printf '%s✘%s %s\n' "$C_R" "$C_0" "$*" >&2; }
-title(){ printf '\n%s┌─ ▸ %s%s%s %s──────────────────────────────%s\n' "$C_P" "$C_BOLD" "$*" "$C_0" "$C_DIM" "$C_0"; }
+sep(){ printf '%s~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~%s\n' "$C_R" "$C_0"; }
+title(){ printf '\n%s%s▸ %s%s\n' "$C_BOLD" "$C_P" "$*" "$C_0"; sep; }
 kv() { # kv 标签 值：标签灰显，按显示宽度对齐（中文算2宽）
   local label="$1" w=0 i c pad=""
   for ((i=0; i<${#label}; i++)); do c="${label:i:1}"
@@ -76,10 +77,50 @@ bar()  { # bar 百分比 -> 10 格进度条
   printf '%s%s%s %s%%' "$C_G" "$out" "$C_0" "$pct"
 }
 banner() {
-  printf '\n%s╔══════════════════════════════════════╗%s\n' "$C_P" "$C_0"
-  printf '%s║%s  %s⚡ gg VPS 工具箱%s  %sv%s%s        %s║%s\n' "$C_P" "$C_0" "$C_BOLD" "$C_0" "$C_DIM" "$VERSION" "$C_0" "$C_P" "$C_0"
-  printf '%s║%s  %s系统调教 · 节点搭建 · 无遥测%s      %s║%s\n' "$C_P" "$C_0" "$C_DIM" "$C_0" "$C_P" "$C_0"
-  printf '%s╚══════════════════════════════════════╝%s\n' "$C_P" "$C_0"
+  sep
+  printf '%s%s  gg VPS 工具箱%s  %sv%s%s\n' "$C_BOLD" "$C_P" "$C_0" "$C_DIM" "$VERSION" "$C_0"
+  printf '  %sGitHub项目  : github.com/ooosnsn/gg-vps%s\n' "$C_DIM" "$C_0"
+  printf '  %s快捷方式    : gg（甬哥=yg，老王=lw）%s\n' "$C_DIM" "$C_0"
+  sep
+  printf '%s%s  Reality、Hysteria2、TUIC、VMess、AnyTLS、SS2022、Snell、Socks5 八协议共存脚本%s\n' "$C_BOLD" "$C_B" "$C_0"
+  printf '  %s系统调教 · 一键免流 · 端口跳跃 · 无统计上报%s\n' "$C_DIM" "$C_0"
+  sep
+}
+status_block() { # 主菜单下方状态区（甬哥风）：版本/VPS/节点关键信息，IP 与地区只查一次缓存
+  load_state
+  local kern_ver="未安装"
+  [ -x "$GGBOX_BIN" ] && kern_ver=$("$GGBOX_BIN" version 2>/dev/null | head -1 | awk '{print $NF}')
+  printf '当前 gg 脚本版本：%s%sv%s（已安装）%s\n' "$C_B" "$C_BOLD" "$VERSION" "$C_0"
+  printf '当前 Sing-box 内核：%s%s%s\n' "$C_B" "$kern_ver" "$C_0"
+  sep
+  if [ -z "${_GG_IP4:-}" ]; then
+    _GG_IP4=$(public_ip 4); _GG_IP6=$(public_ip 6)
+    _GG_REGION=$(curl -s --max-time 3 "http://ip-api.com/line/$_GG_IP4?fields=country,regionName,city" 2>/dev/null | paste -sd', ' -)
+    [ -n "$_GG_REGION" ] || _GG_REGION="未知"
+    _GG_OS="未知"; [ -r /etc/os-release ] && _GG_OS=$(. /etc/os-release; echo "${PRETTY_NAME:-$NAME}")
+  fi
+  printf '%sVPS状态如下：%s\n' "$C_BOLD" "$C_0"
+  printf '系统:%s  内核:%s  处理器:%s  BBR算法:%s\n' "$_GG_OS" "$(uname -r | cut -d- -f1)" "$(uname -m)" "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 未知)"
+  printf '本地IPV4地址：%s  本地IPV6地址：%s\n' "$_GG_IP4" "$_GG_IP6"
+  printf '服务器地区：%s\n' "$_GG_REGION"
+  if svc_active "$SERVICE"; then printf 'Sing-box状态：%s运行中%s\n' "$C_G" "$C_0"
+  elif [ -f "$CONF" ]; then printf 'Sing-box状态：%s已搭建未运行%s\n' "$C_Y" "$C_0"
+  else printf 'Sing-box状态：%s未搭建%s\n' "$C_DIM" "$C_0"; fi
+  if [ -n "${PORT_REALITY:-}" ]; then
+    printf '\n%sSing-box节点关键信息、免流情况如下：%s\n' "$C_BOLD" "$C_0"
+    printf '🚀【 %-10s 】端口:%-6s Reality域名SNI：%s\n' "Reality" "$PORT_REALITY" "$SNI"
+    printf '🚀【 %-10s 】端口:%-6s 证书形式:自签证书  转发多端口：%s\n' "Hysteria2" "$PORT_HY2" "${HY2_HOP:-未添加}"
+    printf '🚀【 %-10s 】端口:%-6s 证书形式:自签证书  转发多端口：%s\n' "TUIC" "$PORT_TUIC" "${TUIC_HOP:-未添加}"
+    printf '🚀【 %-10s 】端口:%-6s Argo状态：%s\n' "VMess-WS" "$PORT_VMESS" "$([ -n "${ARGO_DOMAIN:-}" ] && echo 已开启 || echo 未开启)"
+    [ "$ENABLE_ANYTLS" = 1 ] && printf '🚀【 %-10s 】端口:%-6s 证书形式:自签证书\n' "AnyTLS" "$PORT_ANYTLS"
+    [ "$ENABLE_SS" = 1 ] && printf '🚀【 %-10s 】端口:%-6s\n' "SS2022" "$PORT_SS"
+    [ "$ENABLE_SNELL" = 1 ] && printf '🚀【 %-10s 】端口:%-6s 版本:v6 模式:default\n' "Snell" "$PORT_SNELL"
+    [ "$ENABLE_SOCKS" = 1 ] && printf '🚀【 %-10s 】端口:%-6s\n' "Socks5" "$PORT_SOCKS"
+    printf '\n免流SNI：%s%s%s（节点管理 9 一键切换，全协议同步）\n' "$C_Y" "$SNI" "$C_0"
+    if svc_active gg-sub; then printf '订阅服务：%s运行中%s（端口 %s，三份订阅：Clash/Sing-box/聚合）\n' "$C_G" "$C_0" "$SUB_PORT"
+    else printf '订阅服务：%s未开启%s（搭建节点时默认自动开启）\n' "$C_DIM" "$C_0"; fi
+  fi
+  sep
 }
 pause(){ read -r -p "按回车继续..." _ || true; }
 
@@ -296,7 +337,7 @@ fw_menu() {
   msg "3. 启用 ufw"
   msg "0. 返回"
   local c p proto
-  read -r -p "选择: " c || return
+  read -r -p "请输入数字 :" c || return
   case "$c" in
     1|2)
       need_root || return
@@ -373,7 +414,7 @@ tune_menu() {
     msg "12. 改主机名"
     msg "13. 重启服务器"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) tune_update;; 2) tune_clean;; 3) tune_bbr;; 4) tune_swap;;
       5) tune_timezone;; 6) tune_dns;; 7) tune_ssh_port;; 8) tune_fail2ban;;
@@ -416,7 +457,7 @@ docker_menu() {
     msg "7. 镜像列表"
     msg "8. 清理无用镜像"
     msg "0. 返回"
-    local c name; read -r -p "选择: " c || return
+    local c name; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) docker_install ;;
       2) has docker && docker ps -a ;;
@@ -445,7 +486,7 @@ net_menu() {
     msg "4. 端口监听"
     msg "5. 回程路由"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) for h in 8.8.8.8 1.1.1.1 www.google.com; do
            msg "--- ping $h"; ping -c 4 -W 2 "$h" 2>/dev/null | tail -2 || warn "$h 不通"; done ;;
@@ -1283,7 +1324,7 @@ hop_menu() {
     msg "3. 关闭 HY2 跳跃"
     msg "4. 关闭 TUIC 跳跃"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) hop_set hy2 ;; 2) hop_set tuic ;;
       3) hop_unset hy2 ;; 4) hop_unset tuic ;;
@@ -1309,7 +1350,7 @@ node_flag_menu() { # 节点名国旗前缀：客户端 GeoIP 误判时手动纠�
   msg "10. 清除国旗"
   msg "0. 返回"
   local c f=""
-  read -r -p "选择: " c || return
+  read -r -p "请输入数字 :" c || return
   case "$c" in
     1) f="🇦🇺" ;; 2) f="🇺🇸" ;; 3) f="🇯🇵" ;; 4) f="🇸🇬" ;;
     5) f="🇭🇰" ;; 6) f="🇹🇼" ;; 7) f="🇬🇧" ;; 8) f="🇰🇷" ;;
@@ -1345,7 +1386,7 @@ node_manage_menu() {
     msg "15. 节点国旗"
     msg "16. 增删 Snell v6"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) show_links ;;
       2) need_root && systemctl start "$SERVICE" ;;
@@ -1376,7 +1417,7 @@ backup_menu() {
     msg "2. 列出备份"
     msg "3. 恢复备份"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) backup_nodes ;;
       2) ls -lh "$BACKUP_DIR" 2>/dev/null || warn "暂无备份" ;;
@@ -1717,7 +1758,7 @@ yg_menu() {
     msg "5. 卸载甬哥五合一"
     msg "6. 修复快捷命令（甬哥=yg，老王=lw）"
     msg "0. 返回"
-    local c; read -r -p "选择: " c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
       1) yg_install ;;
       2) yg_run_sb ;;
@@ -1771,16 +1812,20 @@ main_menu() {
   while :; do
     banner
     msg "1. 系统概览"
-    msg "2. 系统调教"
+    msg "2. 系统调教【BBR/swap/SSH/防火墙/DNS】"
+    sep
     msg "3. Docker 管理"
-    msg "4. 网络测试"
-    msg "5. 节点搭建"
-    msg "6. 节点管理"
+    msg "4. 网络测试【ping/测速/IP/回程路由】"
+    msg "5. 节点搭建【八协议一键搭建】"
+    msg "6. 节点管理【免流SNI/端口跳跃/国旗/订阅】"
     msg "7. 备份与恢复"
-    msg "8. 一键DD重装系统"
-    msg "9. 甬哥五合一精装桶"
-    msg "0. 退出"
-    local c; read -r -p "选择: " c || return
+    sep
+    msg "8. 一键DD重装系统【清空整盘，双重确认】"
+    msg "9. 甬哥五合一精装桶【sing-box-yg】"
+    sep
+    msg "0. 退出脚本"
+    status_block
+    local c; read -r -p "请输入数字 [0-9] :" c || return
     case "$c" in
       1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
       5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;; 8) dd_menu ;;
