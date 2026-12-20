@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.4"
+VERSION="1.9.5"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -444,37 +444,64 @@ docker_pick() { # 输出容器名
   [ -n "$name" ] || return 1
   echo "$name"
 }
-docker_menu() {
+docker_menu() { # 科技lion风格：一屏列容器，输序号进操作，全程只输数字
   while :; do
     title "Docker 管理"
-    has docker && docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | head -20 || msg "Docker 未安装"
-    msg "1. 安装 Docker"
-    msg "2. 容器列表"
-    msg "3. 启动容器"
-    msg "4. 停止容器"
-    msg "5. 重启容器"
-    msg "6. 查看日志"
-    msg "7. 镜像列表"
-    msg "8. 清理无用镜像"
-    msg "9. 删除容器【卸载，数据卷保留】"
+    if ! has docker; then
+      msg "Docker 未安装"
+      msg "1. 安装 Docker"
+      msg "0. 返回"
+      local c; read -r -p "请输入数字 :" c || return
+      case "$c" in 1) docker_install ;; 0) return ;; *) warn "无效选择" ;; esac
+      pause; continue
+    fi
+    local names=() i=0 line
+    while IFS= read -r line; do names+=("$line"); done < <(docker ps -a --format '{{.Names}}' 2>/dev/null)
+    if [ "${#names[@]}" -eq 0 ]; then msg "（没有容器）"
+    else
+      docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | while IFS=$'\t' read -r n st pt; do
+        i=$((i+1)); printf '  [%d] %-20s %-28s %s\n' "$i" "$n" "$st" "$pt"
+      done
+    fi
+    sep
+    msg "输入容器序号管理该容器"
+    msg "90. 镜像列表    91. 清理无用镜像/容器    92. 安装/更新 Docker"
     msg "0. 返回"
-    local c name; read -r -p "请输入数字 :" c || return
+    local c; read -r -p "请输入数字 :" c || return
     case "$c" in
-      1) docker_install ;;
-      2) has docker && docker ps -a ;;
-      3|4|5|6)
-        has docker || { warn "先安装 Docker"; pause; continue; }
-        name=$(docker_pick) || { pause; continue; }
-        case "$c" in
-          3) docker start "$name" ;; 4) docker stop "$name" ;;
-          5) docker restart "$name" ;; 6) docker logs --tail 100 -f "$name" ;;
-        esac ;;
-      7) has docker && docker images ;;
-      8) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
-      9) has docker || { warn "先安装 Docker"; pause; continue; }
-         name=$(docker_pick) || { pause; continue; }
-         confirm "删除容器 $name？（强制停止并删除，数据卷保留）" && docker rm -f "$name" && ok "已删除 $name" ;;
-      0) return ;; *) warn "无效选择" ;;
+      0) return ;;
+      90) docker images ;;
+      91) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
+      92) docker_install ;;
+      ''|*[!0-9]*) warn "无效选择" ;;
+      *)
+        if [ "$c" -ge 1 ] && [ "$c" -le "${#names[@]}" ]; then
+          docker_container_menu "${names[$((c-1))]}"
+        else warn "没有这个序号"; fi ;;
+    esac
+    pause
+  done
+}
+docker_container_menu() { # 单个容器操作，输数字
+  local name="$1"
+  while :; do
+    title "容器：$name"
+    docker ps -a --filter "name=^${name}$" --format '状态: {{.Status}}  镜像: {{.Image}}  端口: {{.Ports}}'
+    msg "1. 启动"
+    msg "2. 停止"
+    msg "3. 重启"
+    msg "4. 查看日志（Ctrl+C 退出）"
+    msg "5. 删除容器【卸载，数据卷保留】"
+    msg "0. 返回"
+    local c; read -r -p "请输入数字 :" c || return
+    case "$c" in
+      1) docker start "$name" ;;
+      2) docker stop "$name" ;;
+      3) docker restart "$name" ;;
+      4) docker logs --tail 100 -f "$name" ;;
+      5) confirm "删除容器 $name？（强制停止并删除，数据卷保留）" && { docker rm -f "$name" && ok "已删除 $name"; return; } ;;
+      0) return ;;
+      *) warn "无效选择" ;;
     esac
     pause
   done
