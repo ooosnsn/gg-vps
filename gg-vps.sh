@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.9.5"
+VERSION="1.9.6"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -444,6 +444,25 @@ docker_pick() { # 输出容器名
   [ -n "$name" ] || return 1
   echo "$name"
 }
+docker_uninstall() { # 卸载 Docker 本体
+  need_root || return
+  has docker || { warn "Docker 未安装"; return; }
+  confirm "卸载 Docker？所有容器将停止" || return
+  systemctl stop docker docker.socket containerd 2>/dev/null
+  systemctl disable docker docker.socket containerd 2>/dev/null
+  if has apt-get; then
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io docker-doc docker-compose podman-docker 2>/dev/null
+    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null
+  elif has dnf; then dnf remove -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker 2>/dev/null
+  elif has yum; then yum remove -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker 2>/dev/null; fi
+  if confirm "同时删除 /var/lib/docker 全部数据（镜像/容器/数据卷，不可恢复）？"; then
+    rm -rf /var/lib/docker /var/lib/containerd /etc/docker
+    ok "Docker 已卸载，数据已删除"
+  else
+    ok "Docker 已卸载，/var/lib/docker 数据保留"
+  fi
+}
+
 docker_menu() { # 科技lion风格：一屏列容器，输序号进操作，全程只输数字
   while :; do
     title "Docker 管理"
@@ -465,7 +484,7 @@ docker_menu() { # 科技lion风格：一屏列容器，输序号进操作，全�
     fi
     sep
     msg "输入容器序号管理该容器"
-    msg "90. 镜像列表    91. 清理无用镜像/容器    92. 安装/更新 Docker"
+    msg "90. 镜像列表    91. 清理无用镜像/容器    92. 安装/更新 Docker    93. 卸载 Docker"
     msg "0. 返回"
     local c; read -r -p "请输入数字 :" c || return
     case "$c" in
@@ -473,6 +492,7 @@ docker_menu() { # 科技lion风格：一屏列容器，输序号进操作，全�
       90) docker images ;;
       91) need_root && confirm "清理无用镜像/容器/网络（docker system prune）？" && docker system prune -f ;;
       92) docker_install ;;
+      93) docker_uninstall ;;
       ''|*[!0-9]*) warn "无效选择" ;;
       *)
         if [ "$c" -ge 1 ] && [ "$c" -le "${#names[@]}" ]; then
