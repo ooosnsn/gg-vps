@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.6.0"
+VERSION="1.6.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -729,11 +729,10 @@ build_nodes() {
   ensure_singbox || return
   init_state || return
   load_state
-  PORT_REALITY=$(ask_port "Reality(TCP)" "$PORT_REALITY")
-  PORT_HY2=$(ask_port "Hysteria2(UDP)" "$PORT_HY2")
-  PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC")
-  PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS")
-  case "0" in "$PORT_REALITY"|"$PORT_HY2"|"$PORT_TUIC"|"$PORT_VMESS") msg "已取消搭建，未做修改"; return ;; esac
+  PORT_REALITY=$(ask_port "Reality(TCP)" "$PORT_REALITY");    [ "$PORT_REALITY" = 0 ] && { msg "已取消搭建，未做修改"; return; }
+  PORT_HY2=$(ask_port "Hysteria2(UDP)" "$PORT_HY2");         [ "$PORT_HY2" = 0 ] && { msg "已取消搭建，未做修改"; return; }
+  PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC");            [ "$PORT_TUIC" = 0 ] && { msg "已取消搭建，未做修改"; return; }
+  PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS");      [ "$PORT_VMESS" = 0 ] && { msg "已取消搭建，未做修改"; return; }
   msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
   confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
   confirm "可选加 SS2022？" && ENABLE_SS=1
