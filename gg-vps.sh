@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.7.0"
+VERSION="1.7.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1171,6 +1171,18 @@ hop_add_rule() { # hop_add_rule iptables|ip6tables 范围 主端口（幂等：�
   "$cmd" -t nat -C PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port" 2>/dev/null && return 0
   "$cmd" -t nat -A PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port"
 }
+hop_clear_range() { # 删除某 UDP 端口范围的全部 DNAT 规则（不论指向哪个主端口）
+  local range="$1" cmd targets t
+  local dport="${range/-/:}"
+  for cmd in iptables ip6tables; do
+    has "$cmd" || continue
+    targets=$("$cmd" -t nat -S PREROUTING 2>/dev/null | awk -v d="$dport" \
+      '$0 ~ /-j DNAT/ { for (i=1;i<=NF;i++) if ($i == "--dport" && $(i+1) == d) print $NF }')
+    for t in $targets; do
+      while "$cmd" -t nat -D PREROUTING -p udp --dport "$dport" -j DNAT --to-destination "$t" 2>/dev/null; do :; done
+    done
+  done
+}
 hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端口的旧规则再加，重复执行不堆积
   load_state
   has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
@@ -1181,6 +1193,7 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
     [ -n "$port" ] || continue
     hop_clear_port "$port"
     [ -n "$range" ] || continue
+    hop_clear_range "$range"   # 清掉同范围指向旧主端口的残留规则（重建改端口后旧规则会截走流量）
     # 主端口落在范围内允许：该端口 DNAT 到自身无害，客户端跳跃本就包含主端口
     hop_add_rule iptables "$range" "$port" || { err "$proto 跳跃规则下发失败（iptables）"; rc=1; }
     if has ip6tables; then
