@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.5.3"
+VERSION="1.5.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -51,7 +51,7 @@ pause(){ read -r -p "按回车继续..." _ || true; }
 
 confirm() { # confirm "提示" —— 默认否
   local ans
-  read -r -p "$1 [y/N] " ans || return 1
+  read -r -p "$1 [y=是 / 回车或0=返回] " ans || return 1
   case "$ans" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 need_root() {
@@ -90,7 +90,8 @@ rand_port() {
 valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 ask_port() { # ask_port 名称 默认值 -> 输出端口
   local name="$1" def="$2" p
-  read -r -p "$name 端口（回车随机 $def）: " p || p=""
+  read -r -p "$name 端口（回车随机 $def，0=取消搭建）: " p || p=""
+  [ "$p" = 0 ] && { echo 0; return; }
   p="${p:-$def}"
   if valid_port "$p"; then echo "$p"; else warn "端口不合法，使用随机端口" >&2; rand_port; fi
 }
@@ -174,15 +175,16 @@ tune_swap() {
   free -h | grep -i swap
   need_root || return
   local size
-  read -r -p "虚拟内存大小 GB（回车=2，0=删除 swapfile）: " size || size=""
+  read -r -p "虚拟内存大小 GB（回车=2，d=删除 swapfile，0=返回）: " size || size=""
+  [ "$size" = 0 ] && return
   size="${size:-2}"
-  case "$size" in ''|*[!0-9]*) err "请输入数字"; return ;; esac
-  if [ "$size" -eq 0 ]; then
+  if [ "$size" = d ]; then
     confirm "删除 /swapfile？" || return
     swapoff /swapfile 2>/dev/null; rm -f /swapfile
     backup_file /etc/fstab; sed -i '\|/swapfile|d' /etc/fstab
     ok "已删除"; return
   fi
+  case "$size" in ''|*[!0-9]*) err "请输入数字"; return ;; esac
   confirm "创建 ${size}G swapfile？" || return
   swapoff /swapfile 2>/dev/null
   if has fallocate; then fallocate -l "${size}G" /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=$((size*1024)) status=none
@@ -218,7 +220,8 @@ tune_ssh_port() {
   local cur new
   cur=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | head -1); cur="${cur:-22}"
   msg "当前 SSH 端口：$cur"
-  read -r -p "新 SSH 端口: " new || return
+  read -r -p "新 SSH 端口（0=返回）: " new || return
+  [ "$new" = 0 ] && return
   valid_port "$new" || { err "端口不合法"; return; }
   warn "改 SSH 端口有锁死风险：先确认云厂商安全列表已放行 TCP $new，且不要关当前会话！"
   confirm "确认把 SSH 端口改成 $new？" || return
@@ -255,14 +258,17 @@ fw_menu() {
   if has ufw; then ufw status numbered 2>/dev/null || ufw status
   elif has iptables; then iptables -L INPUT -n --line-numbers | head -30
   else warn "未安装 ufw/iptables"; fi
-  msg "1. 开放端口  2. 关闭端口  3. 启用 ufw  0. 返回"
+  msg "1. 开放端口"
+  msg "2. 关闭端口"
+  msg "3. 启用 ufw"
+  msg "0. 返回"
   local c p proto
   read -r -p "选择: " c || return
   case "$c" in
     1|2)
       need_root || return
-      read -r -p "端口: " p; valid_port "$p" || { err "端口不合法"; return; }
-      read -r -p "协议 tcp/udp/both（回车 both）: " proto; proto="${proto:-both}"
+      read -r -p "端口（0=返回）: " p; [ "$p" = 0 ] && return; valid_port "$p" || { err "端口不合法"; return; }
+      read -r -p "协议 tcp/udp/both（回车 both，0=返回）: " proto; [ "$proto" = 0 ] && return; proto="${proto:-both}"
       if has ufw; then
         if [ "$c" = 1 ]; then [ "$proto" = both ] && ufw allow "$p" || ufw allow "$p/$proto"
         else [ "$proto" = both ] && ufw delete allow "$p" || ufw delete allow "$p/$proto"; fi
@@ -277,6 +283,7 @@ fw_menu() {
        has ufw || pkg_install ufw || return
        warn "启用 ufw 前请确保已放行 SSH 端口！"
        confirm "启用 ufw？" && ufw --force enable ;;
+    0) return ;;
   esac
 }
 tune_tools() {
@@ -303,8 +310,8 @@ EOF
 tune_hostname() {
   msg "当前主机名：$(hostname)"
   need_root || return
-  local h; read -r -p "新主机名: " h || return
-  [ -n "$h" ] || return
+  local h; read -r -p "新主机名（0=返回）: " h || return
+  [ -n "$h" ] && [ "$h" != 0 ] || return
   confirm "改主机名为 $h？" || return
   if has hostnamectl; then hostnamectl set-hostname "$h"; else echo "$h" >/etc/hostname; hostname "$h"; fi
   ok "已修改（重新登录后提示符生效）"
@@ -319,11 +326,20 @@ tune_reboot() {
 tune_menu() {
   while :; do
     title "系统调教"
-    msg "1. 系统更新        2. 垃圾清理      3. BBR 开启/检查"
-    msg "4. 虚拟内存 swap   5. 时区上海      6. DNS 优化"
-    msg "7. SSH 端口修改    8. fail2ban      9. 防火墙端口"
-    msg "10. 常用工具       11. 内核参数优化 12. 改主机名"
-    msg "13. 重启服务器     0. 返回"
+    msg "1. 系统更新"
+    msg "2. 垃圾清理"
+    msg "3. BBR 开启/检查"
+    msg "4. 虚拟内存 swap"
+    msg "5. 时区上海"
+    msg "6. DNS 优化"
+    msg "7. SSH 端口修改"
+    msg "8. fail2ban"
+    msg "9. 防火墙端口"
+    msg "10. 常用工具"
+    msg "11. 内核参数优化"
+    msg "12. 改主机名"
+    msg "13. 重启服务器"
+    msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) tune_update;; 2) tune_clean;; 3) tune_bbr;; 4) tune_swap;;
@@ -347,7 +363,8 @@ docker_install() {
 docker_pick() { # 输出容器名
   docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' | nl -w2 -s'. '
   local n name
-  read -r -p "输入序号或容器名: " n || return 1
+  read -r -p "输入序号或容器名（0=返回）: " n || return 1
+  [ "$n" = 0 ] && return 1
   case "$n" in ''|*[!0-9]*) name="$n" ;;
     *) name=$(docker ps -a --format '{{.Names}}' | sed -n "${n}p") ;; esac
   [ -n "$name" ] || return 1
@@ -357,8 +374,15 @@ docker_menu() {
   while :; do
     title "Docker 管理"
     has docker && docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | head -20 || msg "Docker 未安装"
-    msg "1. 安装 Docker  2. 容器列表  3. 启动  4. 停止  5. 重启"
-    msg "6. 查看日志     7. 镜像列表  8. 清理无用镜像  0. 返回"
+    msg "1. 安装 Docker"
+    msg "2. 容器列表"
+    msg "3. 启动容器"
+    msg "4. 停止容器"
+    msg "5. 重启容器"
+    msg "6. 查看日志"
+    msg "7. 镜像列表"
+    msg "8. 清理无用镜像"
+    msg "0. 返回"
     local c name; read -r -p "选择: " c || return
     case "$c" in
       1) docker_install ;;
@@ -382,7 +406,12 @@ docker_menu() {
 net_menu() {
   while :; do
     title "网络测试"
-    msg "1. ping 常用目标  2. 下载测速  3. IP 信息  4. 端口监听  5. 回程路由  0. 返回"
+    msg "1. ping 常用目标"
+    msg "2. 下载测速"
+    msg "3. IP 信息"
+    msg "4. 端口监听"
+    msg "5. 回程路由"
+    msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) for h in 8.8.8.8 1.1.1.1 www.google.com; do
@@ -393,7 +422,7 @@ net_menu() {
       3) msg "IPv4: $(public_ip 4)"; msg "IPv6: $(public_ip 6)"
          curl -s --max-time 5 https://ipinfo.io/json 2>/dev/null | head -20 ;;
       4) has ss && ss -tulnp 2>/dev/null | head -40 || ss -tuln | head -40 ;;
-      5) local t; read -r -p "目标 IP/域名（回车 8.8.8.8）: " t; t="${t:-8.8.8.8}"
+      5) local t; read -r -p "目标 IP/域名（回车 8.8.8.8，0=返回）: " t; [ "$t" = 0 ] && { pause; continue; }; t="${t:-8.8.8.8}"
          if has mtr; then mtr -rwc 5 "$t"
          elif has traceroute; then traceroute -w 2 -q 1 "$t"
          elif has tracepath; then tracepath "$t"
@@ -673,6 +702,7 @@ build_nodes() {
   PORT_HY2=$(ask_port "Hysteria2(UDP)" "$PORT_HY2")
   PORT_TUIC=$(ask_port "TUIC(UDP)" "$PORT_TUIC")
   PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS")
+  case "0" in "$PORT_REALITY"|"$PORT_HY2"|"$PORT_TUIC"|"$PORT_VMESS") msg "已取消搭建，未做修改"; return ;; esac
   msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
   confirm "可选加 AnyTLS？" && ENABLE_ANYTLS=1
   confirm "可选加 SS2022？" && ENABLE_SS=1
@@ -696,10 +726,19 @@ node_status() {
 }
 change_port() {
   need_root || return; load_state
-  msg "1. Reality  2. Hysteria2  3. TUIC  4. VMess  5. AnyTLS  6. SS2022  7. Socks5  8. Snell"
+  msg "1. Reality"
+  msg "2. Hysteria2"
+  msg "3. TUIC"
+  msg "4. VMess"
+  msg "5. AnyTLS"
+  msg "6. SS2022"
+  msg "7. Socks5"
+  msg "8. Snell"
+  msg "0. 返回"
   local c p old_hy2="$PORT_HY2" old_tuic="$PORT_TUIC"
   read -r -p "改哪个: " c || return
-  read -r -p "新端口: " p; valid_port "$p" || { err "端口不合法"; return; }
+  [ "$c" = 0 ] && return
+  read -r -p "新端口（0=返回）: " p; [ "$p" = 0 ] && return; valid_port "$p" || { err "端口不合法"; return; }
   # 新端口不能落进已开启的跳跃范围（会被 DNAT 截走）
   if { [ -n "${HY2_HOP:-}" ] && hop_in_range "$p" "$HY2_HOP"; } || \
      { [ -n "${TUIC_HOP:-}" ] && hop_in_range "$p" "$TUIC_HOP"; }; then
@@ -735,8 +774,13 @@ jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 
   msg "链接与订阅自动重新生成（HY2 带证书指纹 pinSHA256），客户端记得更新订阅。"
   local c domain=""
   while :; do
-    msg "1. maps.google.com（回车默认）  2. api.whatsapp.com  3. grab.com  4. wa.me"
-    msg "5. a-trust.at（Red Bull 实测免流）  6. www.microsoft.com（恢复默认）  0. 返回"
+    msg "1. maps.google.com（回车默认）"
+    msg "2. api.whatsapp.com"
+    msg "3. grab.com"
+    msg "4. wa.me"
+    msg "5. a-trust.at（Red Bull 实测免流）"
+    msg "6. www.microsoft.com（恢复默认）"
+    msg "0. 返回"
     read -r -p "选择序号，或直接输入自定义域名: " c || return
     c=$(printf '%s' "$c" | tr 'A-Z' 'a-z' | tr -d ' ')
     case "$c" in
@@ -957,7 +1001,8 @@ hop_set() { # hop_set hy2|tuic —— 开启/修改跳跃范围
   local proto="$1" name def range old
   if [ "$proto" = hy2 ]; then name="Hysteria2"; def="40000-41000"; old="${HY2_HOP:-}";
   else name="TUIC"; def="41001-42000"; old="${TUIC_HOP:-}"; fi
-  read -r -p "$name 跳跃范围 起始-结束（回车默认 $def）: " range || return
+  read -r -p "$name 跳跃范围 起始-结束（回车默认 $def，0=返回）: " range || return
+  [ "$range" = 0 ] && return
   range=$(printf '%s' "${range:-$def}" | tr -d ' ')
   hop_validate "$range" "$proto" || return
   hop_precheck || return
@@ -998,8 +1043,10 @@ hop_menu() {
     msg "Hysteria2 主端口 $PORT_HY2/udp，跳跃：${HY2_HOP:-未开启}"
     msg "TUIC      主端口 $PORT_TUIC/udp，跳跃：${TUIC_HOP:-未开启}"
     msg "说明：HY2 链接带 mport 客户端自动跳；TUIC 链接不带 mport，需手动用范围内端口。"
-    msg "1. 开启/修改 HY2 跳跃  2. 开启/修改 TUIC 跳跃"
-    msg "3. 关闭 HY2 跳跃       4. 关闭 TUIC 跳跃"
+    msg "1. 开启/修改 HY2 跳跃"
+    msg "2. 开启/修改 TUIC 跳跃"
+    msg "3. 关闭 HY2 跳跃"
+    msg "4. 关闭 TUIC 跳跃"
     msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
@@ -1015,15 +1062,24 @@ node_flag_menu() { # 节点名国旗前缀：客户端 GeoIP 误判时手动纠�
   need_root || return; load_state
   title "节点国旗（名称前缀）"
   msg "当前：${NODE_FLAG:-未设置（客户端按 IP 库自动识别，可能认错）}"
-  msg "1. 🇦🇺 澳大利亚  2. 🇺🇸 美国      3. 🇯🇵 日本    4. 🇸🇬 新加坡"
-  msg "5. 🇭🇰 香港      6. 🇹🇼 台湾      7. 🇬🇧 英国    8. 🇰🇷 韩国"
-  msg "9. 自定义（粘贴国旗 emoji）  10. 清除国旗  0. 返回"
+  msg "1. 🇦🇺 澳大利亚"
+  msg "2. 🇺🇸 美国"
+  msg "3. 🇯🇵 日本"
+  msg "4. 🇸🇬 新加坡"
+  msg "5. 🇭🇰 香港"
+  msg "6. 🇹🇼 台湾"
+  msg "7. 🇬🇧 英国"
+  msg "8. 🇰🇷 韩国"
+  msg "9. 自定义（粘贴国旗 emoji）"
+  msg "10. 清除国旗"
+  msg "0. 返回"
   local c f=""
   read -r -p "选择: " c || return
   case "$c" in
     1) f="🇦🇺" ;; 2) f="🇺🇸" ;; 3) f="🇯🇵" ;; 4) f="🇸🇬" ;;
     5) f="🇭🇰" ;; 6) f="🇹🇼" ;; 7) f="🇬🇧" ;; 8) f="🇰🇷" ;;
-    9) read -r -p "粘贴国旗 emoji: " f || return
+    9) read -r -p "粘贴国旗 emoji（0=返回）: " f || return
+       [ "$f" = 0 ] && return
        f=$(printf '%s' "$f" | tr -d ' \t\r\n')
        [ -n "$f" ] || { warn "没输入，不改"; return; } ;;
     10) f="" ;;
@@ -1037,10 +1093,23 @@ node_flag_menu() { # 节点名国旗前缀：客户端 GeoIP 误判时手动纠�
 node_manage_menu() {
   while :; do
     title "节点管理"; node_status
-    msg "1. 查看链接/订阅  2. 启动  3. 停止  4. 重启  5. 改端口"
-    msg "6. 增删 AnyTLS   7. 增删 SS2022  8. 增删 Socks5"
-    msg "9. 一键免流 SNI（Jetpac/Red Bull）  10. Argo 隧道开关  11. 订阅 HTTP 开关"
-    msg "12. 更新内核  13. 卸载节点  14. 端口跳跃（HY2/TUIC）  15. 节点国旗  16. 增删 Snell v6  0. 返回"
+    msg "1. 查看链接/订阅"
+    msg "2. 启动"
+    msg "3. 停止"
+    msg "4. 重启"
+    msg "5. 改端口"
+    msg "6. 增删 AnyTLS"
+    msg "7. 增删 SS2022"
+    msg "8. 增删 Socks5"
+    msg "9. 一键免流 SNI（Jetpac/Red Bull）"
+    msg "10. Argo 隧道开关"
+    msg "11. 订阅 HTTP 开关"
+    msg "12. 更新内核"
+    msg "13. 卸载节点"
+    msg "14. 端口跳跃（HY2/TUIC）"
+    msg "15. 节点国旗"
+    msg "16. 增删 Snell v6"
+    msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) show_links ;;
@@ -1068,14 +1137,17 @@ backup_nodes() {
 backup_menu() {
   while :; do
     title "备份与恢复"
-    msg "1. 备份节点配置  2. 列出备份  3. 恢复备份  0. 返回"
+    msg "1. 备份节点配置"
+    msg "2. 列出备份"
+    msg "3. 恢复备份"
+    msg "0. 返回"
     local c; read -r -p "选择: " c || return
     case "$c" in
       1) backup_nodes ;;
       2) ls -lh "$BACKUP_DIR" 2>/dev/null || warn "暂无备份" ;;
       3) need_root || { pause; continue; }
          ls "$BACKUP_DIR"/*.tar.gz 2>/dev/null | nl -w2 -s'. ' || { warn "暂无备份"; pause; continue; }
-         local n f; read -r -p "输入序号: " n
+         local n f; read -r -p "输入序号（0=返回）: " n; [ "$n" = 0 ] && { pause; continue; }
          f=$(ls "$BACKUP_DIR"/*.tar.gz 2>/dev/null | sed -n "${n}p")
          [ -n "$f" ] || { warn "无效序号"; pause; continue; }
          confirm "恢复 $f 将覆盖当前节点配置，确认？" || { pause; continue; }
@@ -1173,7 +1245,8 @@ dd_run() { # 已选好系统后：收集参数 -> 打印命令 -> 双重确认 -
   dd_default_cred
 
   if [ "$DD_KIND" = custom ]; then
-    read -r -p "输入 DD 镜像 URL（img/xz/gz 直链）: " img || return
+    read -r -p "输入 DD 镜像 URL（img/xz/gz 直链，0=返回）: " img || return
+    [ "$img" = 0 ] && return
     case "$img" in http://*|https://*) ;; *) err "镜像 URL 不合法，已取消"; return ;; esac
     DD_ARGS+=(--img "$img")
   fi
@@ -1185,7 +1258,8 @@ dd_run() { # 已选好系统后：收集参数 -> 打印命令 -> 双重确认 -
     else
       DD_ARGS+=(--password "$pw")
     fi
-    read -r -p "SSH 端口（回车=22）: " ssh_port || ssh_port=""
+    read -r -p "SSH 端口（回车=22，0=返回）: " ssh_port || ssh_port=""
+  [ "$ssh_port" = 0 ] && return
     ssh_port="${ssh_port:-22}"
     valid_port "$ssh_port" || { err "SSH 端口不合法，已取消"; return; }
     if [ "$ssh_port" != 22 ]; then
@@ -1461,8 +1535,14 @@ main_menu() {
   install_shortcut
   while :; do
     title "gg VPS 工具箱 v$VERSION"
-    msg "1. 系统概览  2. 系统调教  3. Docker 管理  4. 网络测试"
-    msg "5. 节点搭建  6. 节点管理  7. 备份与恢复   8. 一键DD重装系统"
+    msg "1. 系统概览"
+    msg "2. 系统调教"
+    msg "3. Docker 管理"
+    msg "4. 网络测试"
+    msg "5. 节点搭建"
+    msg "6. 节点管理"
+    msg "7. 备份与恢复"
+    msg "8. 一键DD重装系统"
     msg "9. 甬哥五合一精装桶"
     msg "0. 退出"
     local c; read -r -p "选择: " c || return
