@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="1.6.1"
+VERSION="1.6.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -725,7 +725,9 @@ apply_nodes() { # 重新生成配置+链接并重启服务
 }
 build_nodes() {
   need_root || return
-  title "一键搭建节点（VLESS-Reality / Hysteria2 / TUIC / VMess-WS）"
+  title "一键搭建节点（八协议）"
+  msg "默认四协议：VLESS-Reality / Hysteria2 / TUIC / VMess-WS"
+  msg "可选四协议：AnyTLS / SS2022 / Socks5 / Snell v6（下面逐个问）"
   ensure_singbox || return
   init_state || return
   load_state
