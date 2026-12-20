@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.2"
+VERSION="2.0.3"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1323,7 +1323,7 @@ install_caddy() { # 系统源没有 caddy 时下载官方二进制 + systemd 单
   rm -rf "$tmp"
   id caddy >/dev/null 2>&1 || useradd --system --home /var/lib/caddy --shell /usr/sbin/nologin caddy 2>/dev/null
   mkdir -p /etc/caddy /var/lib/caddy; chown -R caddy:caddy /var/lib/caddy 2>/dev/null
-  [ -f /etc/caddy/Caddyfile ] || echo ':80 { respond "ok" }' > /etc/caddy/Caddyfile
+  [ -f /etc/caddy/Caddyfile ] || : > /etc/caddy/Caddyfile
   cat >/etc/systemd/system/caddy.service <<'UNIT'
 [Unit]
 Description=Caddy
@@ -1390,6 +1390,7 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
   install_caddy || { err "Caddy 安装失败"; return; }
   mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
   sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+  sed -i '/^:80 { respond "ok" }$/d' /etc/caddy/Caddyfile
   if [ "$busy80" = 1 ] && ! grep -q 'auto_https' /etc/caddy/Caddyfile; then
     # 80 被占：关掉 Caddy 的 HTTP 跳转服务器，只监听 443
     printf '{\n    auto_https disable_redirects\n}\n' | cat - /etc/caddy/Caddyfile > /tmp/Caddyfile.gg && mv /tmp/Caddyfile.gg /etc/caddy/Caddyfile
