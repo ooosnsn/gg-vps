@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.7"
+VERSION="2.0.8"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1383,6 +1383,64 @@ UNIT
   ok "Caddy v$ver 已安装"
 }
 
+# 识别正在跑的 Caddy：不止服务名 caddy，NaiveProxy 常用 caddy-naive 占 443。
+# 只认 caddy 会把 caddy-naive 误判为“443 被别的服务占”，转去橙云模式，
+# 订阅域名永远写不进配置，HTTPS 握手直接 internal error（2026-12-30 美国02 实测）。
+# 结果写入全局 CADDY_SVC / CADDY_FILE / CADDY_BIN；443 监听进程是 caddy-naive 时优先选它。
+CADDY_SVC=""; CADDY_FILE=""; CADDY_BIN=""
+detect_caddy() {
+  local svc file bin order="caddy caddy-naive" execstart
+  ss -tlnp 2>/dev/null | grep ':443 ' | grep -q 'caddy-naive' && order="caddy-naive caddy"
+  for svc in $order; do
+    svc_active "$svc" || continue
+    execstart=$(systemctl show -p ExecStart --value "$svc" 2>/dev/null)
+    file=$(printf '%s' "$execstart" | grep -oE -- '--config[= ][^ ;]+' | head -1 | sed 's/^--config[= ]//')
+    [ -n "$file" ] || case "$svc" in
+      caddy) file=/etc/caddy/Caddyfile ;;
+      *)     file=/etc/caddy-naive/Caddyfile ;;
+    esac
+    bin=$(printf '%s' "$execstart" | grep -oE 'path=[^ ;]+' | head -1 | cut -d= -f2)
+    [ -n "$bin" ] && [ -x "$bin" ] || bin=$(command -v caddy 2>/dev/null)
+    CADDY_SVC="$svc"; CADDY_FILE="$file"; CADDY_BIN="$bin"
+    return 0
+  done
+  CADDY_SVC=""; CADDY_FILE=""; CADDY_BIN=""
+  return 1
+}
+caddy_remove_sub_block() { # 只删 gg 自己标记的订阅块，不碰 Naive 等其他站点
+  [ -f "$1" ] && sed -i '/# gg-sub-begin/,/# gg-sub-end/d' "$1"
+}
+caddy_add_sub_block() { # caddy_add_sub_block 配置文件 域名 订阅端口 是否与他人共用Caddy(0/1)
+  caddy_remove_sub_block "$1"
+  if [ "${4:-0}" = 1 ]; then
+    # 共用（如 caddy-naive）：只反代三份订阅路径，其余 404，不抢现有站点的流量
+    cat >>"$1" <<EOF
+# gg-sub-begin
+$2 {
+    @sub path /*/clmi.yaml /*/sbox.json /*/sub.txt
+    handle @sub {
+        reverse_proxy 127.0.0.1:$3
+    }
+    handle {
+        respond "not found" 404
+    }
+}
+# gg-sub-end
+EOF
+  else
+    cat >>"$1" <<EOF
+# gg-sub-begin
+$2 {
+    reverse_proxy 127.0.0.1:$3
+}
+# gg-sub-end
+EOF
+  fi
+}
+caddy_reload() { # 热重载优先，不重启、不打断 Naive 现有连接
+  systemctl reload "$CADDY_SVC" 2>/dev/null || systemctl restart "$CADDY_SVC"
+}
+
 sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 走 certbot，没有走 Caddy 自动证书）
   need_root || return; load_state
   [ -f "$SUBFILE" ] || { warn "先搭建节点"; return; }
@@ -1393,9 +1451,10 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
   case "$domain" in 0|'') return ;; esac
   if [ "$domain" = off ]; then
     rm -f /etc/nginx/conf.d/gg-sub.conf
-    [ -f /etc/caddy/Caddyfile ] && sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
+    caddy_remove_sub_block /etc/caddy/Caddyfile
+    caddy_remove_sub_block /etc/caddy-naive/Caddyfile
     has nginx && nginx -t >/dev/null 2>&1 && systemctl reload nginx 2>/dev/null
-    svc_active caddy && systemctl restart caddy 2>/dev/null
+    detect_caddy && caddy_reload 2>/dev/null
     SUB_DOMAIN=""; save_state; ok "HTTPS 订阅已关闭（证书保留，HTTP 订阅不受影响）"; return
   fi
   echo "$domain" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$' || { err "域名格式不对"; return; }
@@ -1413,7 +1472,21 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
   local busy80=0 busy443=0
   ss -tln 2>/dev/null | grep -Eq ':80 ' && busy80=1
   ss -tln 2>/dev/null | grep -Eq ':443 ' && busy443=1
-  if [ "$busy443" = 1 ] && ! svc_active caddy; then
+  # 已有 Caddy（含 caddy-naive）且订阅域名站点已在配置里（可能是手动修好的、无 gg 标记）：
+  # 只验证不重复写，避免同名站点冲突，更不碰 Naive 站点
+  if detect_caddy && grep -Eq "^${domain//./\\.}[[:space:],{]" "$CADDY_FILE" 2>/dev/null \
+     && ! grep -q '# gg-sub-begin' "$CADDY_FILE"; then
+    local exist_code
+    exist_code=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" "https://$domain/$SUB_TOKEN/clmi.yaml" 2>/dev/null)
+    if [ "$exist_code" = 200 ]; then
+      SUB_DOMAIN="$domain"; save_state
+      ok "HTTPS 订阅已通（$CADDY_SVC 现有配置，未做任何改动）：https://$domain/$SUB_TOKEN/clmi.yaml"
+      show_links; return
+    fi
+    warn "$CADDY_FILE 里已有 $domain 站点但订阅验证返回 ${exist_code:-无}，为免覆盖现有配置（含 Naive）未自动改动，请手动检查该站点"
+    return
+  fi
+  if [ "$busy443" = 1 ] && ! detect_caddy; then
     msg "443 已被现有服务占用，不动它，走 Cloudflare 橙云模式"
     msg "订阅端口改到 2095（Cloudflare 代理支持的 HTTP 端口），HTTPS 由 Cloudflare 边缘提供"
     SUB_PORT=2095; for p in 2095 2086 2082 2052 8880 8080; do port_busy "$p" || { SUB_PORT=$p; break; }; done
@@ -1423,29 +1496,42 @@ sub_https_menu() { # HTTPS 订阅：填域名自动配证书+反代（有 nginx 
     msg "改完订阅地址：https://$domain/$SUB_TOKEN/clmi.yaml"
     show_links; return
   fi
-  [ "$busy80" = 1 ] && ! svc_active caddy && msg "80 被占用、443 空闲：Caddy 只走 443 申请证书，不动现有服务"
+  [ "$busy80" = 1 ] && ! detect_caddy && msg "80 被占用、443 空闲：Caddy 只走 443 申请证书，不动现有服务"
   if port_busy "$SUB_PORT" && ! ss -tlnp 2>/dev/null | grep ":$SUB_PORT " | grep -q python3; then
     warn "订阅端口 $SUB_PORT 被其他服务占用，换一个空闲端口"
     SUB_PORT=$(rand_port); save_state; sub_server_enable >/dev/null; load_state
   fi
-  msg "走 Caddy 自动证书（自动申请+续期）"
-  install_caddy || { err "Caddy 安装失败"; return; }
-  mkdir -p /etc/caddy; touch /etc/caddy/Caddyfile
-  sed -i '/# gg-sub-begin/,/# gg-sub-end/d' /etc/caddy/Caddyfile
-  sed -i '/^:80 { respond "ok" }$/d' /etc/caddy/Caddyfile
-  if [ "$busy80" = 1 ] && ! grep -q 'auto_https' /etc/caddy/Caddyfile; then
-    # 80 被占：关掉 Caddy 的 HTTP 跳转服务器，只监听 443
-    printf '{\n    auto_https disable_redirects\n}\n' | cat - /etc/caddy/Caddyfile > /tmp/Caddyfile.gg && mv /tmp/Caddyfile.gg /etc/caddy/Caddyfile
+  if detect_caddy; then
+    msg "检测到现有 Caddy 服务 $CADDY_SVC，订阅站点追加进 $CADDY_FILE（不改其他站点）"
+  else
+    msg "走 Caddy 自动证书（自动申请+续期）"
+    install_caddy || { err "Caddy 安装失败"; return; }
+    CADDY_SVC=caddy; CADDY_FILE=/etc/caddy/Caddyfile; CADDY_BIN=$(command -v caddy 2>/dev/null)
   fi
-  cat >>/etc/caddy/Caddyfile <<EOF
-# gg-sub-begin
-$domain {
-    reverse_proxy 127.0.0.1:$SUB_PORT
-}
-# gg-sub-end
-EOF
-  systemctl enable --now caddy >/dev/null 2>&1; systemctl restart caddy \
-    || { err "Caddy 启动失败，看日志：journalctl -u caddy -n 50"; return; }
+  local shared=0; [ "$CADDY_SVC" != caddy ] && shared=1
+  mkdir -p "$(dirname "$CADDY_FILE")"; touch "$CADDY_FILE"
+  local caddy_bak="$CADDY_FILE.bak-ggsub-$(date +%Y%m%d%H%M%S)"
+  cp -a "$CADDY_FILE" "$caddy_bak" 2>/dev/null
+  [ "$shared" = 0 ] && sed -i '/^:80 { respond "ok" }$/d' "$CADDY_FILE"
+  if [ "$shared" = 0 ] && [ "$busy80" = 1 ] && ! grep -q 'auto_https' "$CADDY_FILE"; then
+    # 80 被占：关掉 Caddy 的 HTTP 跳转服务器，只监听 443（共用 Caddy 时不动全局设置）
+    printf '{\n    auto_https disable_redirects\n}\n' | cat - "$CADDY_FILE" > /tmp/Caddyfile.gg && mv /tmp/Caddyfile.gg "$CADDY_FILE"
+  fi
+  caddy_add_sub_block "$CADDY_FILE" "$domain" "$SUB_PORT" "$shared"
+  if [ -n "$CADDY_BIN" ] && [ -x "$CADDY_BIN" ] \
+     && ! "$CADDY_BIN" validate --config "$CADDY_FILE" >/dev/null 2>&1; then
+    cp -a "$caddy_bak" "$CADDY_FILE"
+    err "新配置校验未通过，已还原 $CADDY_FILE（现有站点未受影响）"
+    return
+  fi
+  if [ "$shared" = 0 ]; then
+    systemctl enable --now caddy >/dev/null 2>&1; systemctl restart caddy \
+      || { err "Caddy 启动失败，看日志：journalctl -u caddy -n 50"; return; }
+  elif ! caddy_reload; then
+    cp -a "$caddy_bak" "$CADDY_FILE"; caddy_reload 2>/dev/null
+    err "$CADDY_SVC 重载失败，已还原原配置，看日志：journalctl -u $CADDY_SVC -n 50"
+    return
+  fi
   SUB_DOMAIN="$domain"; save_state
   msg "验证中（证书申请可能要等几十秒）..."
   local i code=""
