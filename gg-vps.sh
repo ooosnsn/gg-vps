@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.9"
+VERSION="2.2.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -2355,12 +2355,16 @@ self_update() {
     err "下载的文件校验不通过，已丢弃"; rm -f "$tmp"; return 1
   fi
   local newver; newver=$(grep -m1 '^VERSION=' "$tmp" | cut -d'"' -f2)
+  msg "下载到版本 v$newver"
   local self; self=$(readlink -f "$0" 2>/dev/null || echo "$0")
-  install -m 755 "$tmp" "$self" && install -m 755 "$tmp" "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}"
-  "$self" regen >/dev/null 2>&1 # 更新后自动重新生成订阅文件（新配置立即生效）
+  install -m 755 "$tmp" "$self" || { err "写入 $self 失败"; rm -f "$tmp"; return 1; }
+  install -m 755 "$tmp" "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}" || warn "写入快捷命令失败"
   rm -f "$tmp"
+  local installed; installed=$(grep -m1 '^VERSION=' "${GG_SHORTCUT_PATH:-/usr/local/bin/gg}" 2>/dev/null | cut -d'"' -f2)
+  if [ "$installed" != "$newver" ]; then err "更新后校验失败：快捷命令版本 v${installed:-未知}，期望 v$newver"; return 1; fi
+  "$self" regen >/dev/null 2>&1 # 更新后自动重新生成订阅文件（新配置立即生效）
   if [ "$newver" = "$VERSION" ]; then ok "已是最新版 v$VERSION"
-  else ok "更新完成：v$VERSION → v$newver，输入 gg 打开菜单"; fi
+  else ok "更新完成：v$VERSION → v$newver，正在以新版重开菜单..."; exec "$self" menu; fi
 }
 uninstall_script() { # 卸载 gg 脚本：可选只删脚本保留节点，或连节点/服务/跳跃规则一起清
   need_root || return
