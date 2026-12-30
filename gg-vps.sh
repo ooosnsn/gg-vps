@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.8"
+VERSION="2.1.9"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -2362,6 +2362,26 @@ self_update() {
   if [ "$newver" = "$VERSION" ]; then ok "已是最新版 v$VERSION"
   else ok "更新完成：v$VERSION → v$newver，输入 gg 打开菜单"; fi
 }
+uninstall_script() { # 卸载 gg 脚本：可选只删脚本保留节点，或连节点/服务/跳跃规则一起清
+  need_root || return
+  title "卸载 gg 脚本"
+  msg "1. 只卸载脚本（删 gg 快捷命令，节点和服务保留继续运行）"
+  msg "2. 卸载脚本+节点（备份后删节点/服务/订阅/跳跃规则，再删 gg 命令）"
+  msg "0. 返回"
+  local c; read -r -p "请输入数字 : " c || return
+  case "$c" in
+    1) confirm "确认只卸载 gg 脚本命令？节点保留" || return ;;
+    2) confirm "确认卸载 gg 脚本和全部节点？会先备份配置" || return
+       uninstall_nodes ;;
+    *) return ;;
+  esac
+  local target="${GG_SHORTCUT_PATH:-/usr/local/bin/gg}" self
+  self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+  rm -f "$target"
+  [ "$self" != "$target" ] && [ -f "$self" ] && rm -f "$self"
+  ok "gg 脚本已卸载"
+  exit 0
+}
 main_menu() {
   install_shortcut
   while :; do
@@ -2379,13 +2399,14 @@ main_menu() {
     msg "9. 甬哥五合一精装桶【sing-box-yg】"
     sep
     msg "10. 更新脚本【拉取最新版】"
+    msg "11. 卸载脚本"
     msg "0. 退出脚本"
     status_block
     local c; read -r -p "请输入数字 [0-10] :" c || return
     case "$c" in
       1) sys_info ;; 2) tune_menu ;; 3) docker_menu ;; 4) net_menu ;;
       5) build_nodes ;; 6) node_manage_menu ;; 7) backup_menu ;; 8) dd_menu ;;
-      9) yg_menu ;; 10) self_update ;;
+      9) yg_menu ;; 10) self_update ;; 11) uninstall_script ;;
       0) msg "拜拜"; return ;; *) warn "无效选择" ;;
     esac
     pause
@@ -2402,6 +2423,7 @@ gg-vps.sh v$VERSION —— VPS 调教 + sing-box 节点搭建（原创实现，�
   gg dd         一键 DD 重装系统（清空整盘！菜单内双重确认）
   gg yg         甬哥五合一精装桶（sing-box-yg 菜单壳集成）
   gg update     从 GitHub 更新脚本到最新版（快捷命令 gg 同步更新）
+  gg uninstall  卸载 gg 脚本（可选保留节点）
   gg genconfig  按当前/默认参数生成 config.json 与链接到 \$GGBOX_DIR（测试/离线用）
   gg help       本帮助
 环境变量: GGBOX_DIR 节点目录(默认 /etc/ggbox)  GGBOX_BIN sing-box 内核路径
@@ -2418,6 +2440,7 @@ case "${1:-menu}" in
   hop-apply) # 隐藏命令：gg-hop.service 开机重新下发端口跳跃规则
     need_root && load_state && hop_apply_all ;;
   update) self_update ;;
+  uninstall) uninstall_script ;;
   genconfig) # 离线生成：不装服务、不改系统
     init_state && gen_cert && write_config && write_links \
       && ok "已生成 $CONF 与 $LINKS" && show_links ;;
