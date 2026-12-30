@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.1"
+VERSION="2.1.2"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1682,11 +1682,45 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
   [ "$changed" = 1 ] && { save_state; write_links; }
   return 0
 }
+hop_protect_ports() { # 主端口保护：本脚本 HY2/TUIC 主端口若被其他脚本跳跃 DNAT 覆盖、或同机其他 UDP 主端口被本脚本跳跃覆盖，
+  # 在 PREROUTING 链头插入 RETURN 豁免（先匹配先赢），单端口节点不再被劫走（三台 VPS TUIC 单端口 -1 实测）
+  load_state
+  local cmd port r rlo rhi
+  for cmd in iptables ip6tables; do
+    has "$cmd" || continue
+    # 保护自己的主端口
+    for port in "$PORT_HY2" "$PORT_TUIC"; do
+      [ -n "$port" ] || continue
+      for r in $(hop_foreign_ranges); do
+        rlo="${r%%-*}"; rhi="${r##*-}"
+        if [ "$port" -ge "$rlo" ] && [ "$port" -le "$rhi" ]; then
+          "$cmd" -t nat -C PREROUTING -p udp --dport "$port" -j RETURN 2>/dev/null || \
+            "$cmd" -t nat -I PREROUTING 1 -p udp --dport "$port" -j RETURN 2>/dev/null
+          warn "主端口 $port/udp 在其他脚本跳跃范围 $r 内，已加 RETURN 豁免保护"
+        fi
+      done
+    done
+    # 保护同机其他 UDP 监听端口（小钢炮 hy2/tuic 主端口等）不被本脚本跳跃劫走
+    local lp
+    for lp in $(ss -uln 2>/dev/null | awk 'NR>1{print $4}' | sed 's/.*://' | sort -un); do
+      [ "$lp" = "$PORT_HY2" ] || [ "$lp" = "$PORT_TUIC" ] && continue
+      for r in "${HY2_HOP:-}" "${TUIC_HOP:-}"; do
+        [ -n "$r" ] || continue
+        rlo="${r%%-*}"; rhi="${r##*-}"
+        if [ "$lp" -ge "$rlo" ] && [ "$lp" -le "$rhi" ]; then
+          "$cmd" -t nat -C PREROUTING -p udp --dport "$lp" -j RETURN 2>/dev/null || \
+            "$cmd" -t nat -I PREROUTING 1 -p udp --dport "$lp" -j RETURN 2>/dev/null
+          warn "同机 UDP 端口 $lp 在本脚本跳跃范围 $r 内，已加 RETURN 豁免保护"
+        fi
+      done
+    done
+  done
+}
 hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端口的旧规则再加，重复执行不堆积
   load_state
   has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
   iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），端口跳跃无法下发"; return 1; }
-  hop_resolve_conflicts; load_state
+  hop_resolve_conflicts; load_state; hop_protect_ports
   local rc=0 proto range port
   for proto in hy2 tuic; do
     if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; port="$PORT_HY2"; else range="${TUIC_HOP:-}"; port="$PORT_TUIC"; fi
