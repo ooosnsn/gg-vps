@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.6"
+VERSION="2.1.7"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1695,6 +1695,43 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
   [ "$changed" = 1 ] && { save_state; write_links; }
   return 0
 }
+hop_port_in_ranges() { # 端口是否落在外来跳跃/本脚本跳跃范围内
+  local port="$1" r
+  for r in $(hop_foreign_ranges) "${HY2_HOP:-}" "${TUIC_HOP:-}"; do
+    [ -n "$r" ] || continue
+    [ "$port" -ge "${r%%-*}" ] && [ "$port" -le "${r##*-}" ] && return 0
+  done
+  return 1
+}
+hop_fix_main_ports() { # 主端口避开所有跳跃范围：落在范围内就换到范围外空闲端口（订阅同步更新）
+  load_state
+  local proto port newp tries
+  for proto in hy2 tuic; do
+    if [ "$proto" = hy2 ]; then port="$PORT_HY2"; else port="$PORT_TUIC"; fi
+    [ -n "$port" ] || continue
+    # 自己跳跃范围包含自己主端口无害，只避外来范围与另一协议范围
+    local bad=0 r other=""
+    [ "$proto" = hy2 ] && other="${TUIC_HOP:-}" || other="${HY2_HOP:-}"
+    for r in $(hop_foreign_ranges) "$other"; do
+      [ -n "$r" ] || continue
+      [ "$port" -ge "${r%%-*}" ] && [ "$port" -le "${r##*-}" ] && bad=1
+    done
+    [ "$bad" = 1 ] || continue
+    newp=""; tries=0
+    while [ $tries -lt 200 ]; do
+      tries=$((tries+1))
+      newp=$((10000 + RANDOM % 9000))
+      hop_port_in_ranges "$newp" && continue
+      ss -uln 2>/dev/null | grep -Eq ":$newp " && continue
+      break
+    done
+    warn "$proto 主端口 $port 落在跳跃范围内，改到 $newp（云安全列表放行 $newp/udp，客户端更新订阅）"
+    if [ "$proto" = hy2 ]; then PORT_HY2="$newp"; else PORT_TUIC="$newp"; fi
+    HOP_MAIN_CHANGED=1
+  done
+  [ "${HOP_MAIN_CHANGED:-0}" = 1 ] && save_state
+  return 0
+}
 hop_protect_ports() { # 主端口保护：本脚本 HY2/TUIC 主端口若被其他脚本跳跃 DNAT 覆盖、或同机其他 UDP 主端口被本脚本跳跃覆盖，
   # 在 PREROUTING 链头插入 RETURN 豁免（先匹配先赢），单端口节点不再被劫走（三台 VPS TUIC 单端口 -1 实测）
   load_state
@@ -1733,7 +1770,7 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
   load_state
   has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
   iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），端口跳跃无法下发"; return 1; }
-  hop_resolve_conflicts; load_state
+  hop_resolve_conflicts; load_state; HOP_MAIN_CHANGED=0; hop_fix_main_ports; load_state
   local rc=0 proto range port
   for proto in hy2 tuic; do
     if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; port="$PORT_HY2"; else range="${TUIC_HOP:-}"; port="$PORT_TUIC"; fi
@@ -1748,6 +1785,10 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
     fi
   done
   hop_protect_ports   # RETURN 豁免最后插链头，盖过所有 DNAT
+  if [ "${HOP_MAIN_CHANGED:-0}" = 1 ]; then
+    gen_cert && write_config && write_links && systemctl restart "$SERVICE" 2>/dev/null
+    warn "主端口已变更，配置与订阅已重新生成，客户端请更新订阅"
+  fi
   return $rc
 }
 hop_service_sync() { # 开机持久化：有跳跃写 gg-hop.service 并 enable，都关则 disable 并删单元
