@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.8"
+VERSION="2.0.9"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1573,6 +1573,24 @@ hop_validate() { # hop_validate 范围 hy2|tuic —— 校验格式/边界/重�
       err "范围 $range 与本脚本 UDP 协议端口 $p 重叠，换个范围"; return 1
     fi
   done
+  # 与其他脚本（如小钢炮）的 UDP DNAT 跳跃范围重叠会互相劫走流量，明确拒绝
+  local cmd line dport target rlo rhi tport
+  for cmd in iptables ip6tables; do
+    has "$cmd" || continue
+    while read -r line; do
+      dport=$(printf '%s' "$line" | sed -n 's/.*--dport \([0-9:]*\).*/\1/p')
+      target=$(printf '%s' "$line" | awk '{print $NF}'); tport="${target##*:}"
+      [ -n "$dport" ] || continue
+      [ "$tport" = "$PORT_HY2" ] || [ "$tport" = "$PORT_TUIC" ] && continue
+      rlo="${dport%%:*}"; rhi="${dport##*:}"
+      case "$target" in ":$PORT_HY2"|":$PORT_TUIC") ;; *) continue ;; esac
+      if [ "$rlo" -le "$hi" ] && [ "$lo" -le "$rhi" ]; then
+        err "范围 $range 与现有 UDP DNAT $rlo-$rhi -> $target 重叠（可能是其他脚本的端口跳跃），换个不重叠的范围"; return 1
+      fi
+    done <<EOF2
+$("$cmd" -t nat -S PREROUTING 2>/dev/null | grep -- '-j DNAT' | grep -- '-p udp')
+EOF2
+  done
   other=""; [ "$proto" = hy2 ] && other="${TUIC_HOP:-}" || other="${HY2_HOP:-}"
   if [ -n "$other" ]; then
     local olo="${other%%-*}" ohi="${other##*-}"
@@ -1597,7 +1615,7 @@ hop_add_rule() { # hop_add_rule iptables|ip6tables 范围 主端口（幂等：�
   "$cmd" -t nat -C PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port" 2>/dev/null && return 0
   "$cmd" -t nat -A PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port"
 }
-hop_clear_range() { # 删除与某 UDP 范围重叠的全部 DNAT 规则（旧脚本残留的宽范围规则会排在前面截走流量）
+hop_clear_range() { # 只删与某 UDP 范围重叠且指向本脚本主端口的残留 DNAT；其他脚本（如小钢炮）的规则绝不碰
   local range="$1" cmd line dport target lo hi rlo rhi
   lo="${range%%-*}"; hi="${range##*-}"
   for cmd in iptables ip6tables; do
