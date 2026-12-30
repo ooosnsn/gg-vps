@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.5"
+VERSION="2.1.6"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1613,7 +1613,7 @@ hop_clear_port() { # 删除指向某主端口的 UDP DNAT 跳跃规则（v4+v6�
 hop_add_rule() { # hop_add_rule iptables|ip6tables 范围 主端口（幂等：已存在不重复加）
   local cmd="$1" range="$2" port="$3" dport="${2/-/:}"
   "$cmd" -t nat -C PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port" 2>/dev/null && return 0
-  "$cmd" -t nat -A PREROUTING -p udp --dport "$dport" -j DNAT --to-destination ":$port"
+  "$cmd" -t nat -I PREROUTING 1 -p udp --dport "$dport" -j DNAT --to-destination ":$port"
 }
 hop_clear_range() { # 只删与某 UDP 范围重叠且指向本脚本主端口的残留 DNAT；其他脚本（如小钢炮）的规则绝不碰
   local range="$1" cmd line dport target lo hi rlo rhi
@@ -1664,7 +1664,8 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
     # 先临时清空自身再判空闲，避免自己撞自己
     if [ "$proto" = hy2 ]; then HY2_HOP=""; else TUIC_HOP=""; fi
     local pref=20000; [ "$proto" = tuic ] && pref=30000
-    if [ "$lo" -ne "$pref" ] && hop_range_free "$pref" $((pref+width)); then
+    local other_range=""; [ "$proto" = hy2 ] && other_range="${TUIC_HOP:-}" || other_range="${HY2_HOP:-}"
+    if [ "$lo" -ne "$pref" ] && { [ -z "$other_range" ] || [ "$pref" -gt "${other_range##*-}" ] || [ "${other_range%%-*}" -gt $((pref+width)) ]; }; then
       warn "$proto 跳跃范围 $range 改到优选段 $pref-$((pref+width))（云安全列表记得放行新 UDP 范围）"
       range="$pref-$((pref+width))"; changed=1
       if [ "$proto" = hy2 ]; then HY2_HOP="$range"; else TUIC_HOP="$range"; fi
@@ -1732,7 +1733,7 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
   load_state
   has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
   iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），端口跳跃无法下发"; return 1; }
-  hop_resolve_conflicts; load_state; hop_protect_ports
+  hop_resolve_conflicts; load_state
   local rc=0 proto range port
   for proto in hy2 tuic; do
     if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; port="$PORT_HY2"; else range="${TUIC_HOP:-}"; port="$PORT_TUIC"; fi
@@ -1746,6 +1747,7 @@ hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端�
       hop_add_rule ip6tables "$range" "$port" || { err "$proto 跳跃规则下发失败（ip6tables）"; rc=1; }
     fi
   done
+  hop_protect_ports   # RETURN 豁免最后插链头，盖过所有 DNAT
   return $rc
 }
 hop_service_sync() { # 开机持久化：有跳跃写 gg-hop.service 并 enable，都关则 disable 并删单元
