@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.6"
+VERSION="2.0.7"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1225,9 +1225,27 @@ jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 
   warn "客户端请更新订阅/重新导入链接（HY2 证书指纹已变，旧链接 pin 会失效）"
   show_links
 }
+kernel_version() { # 当前内核版本 (无则输出 未安装)
+  if [ -x "$GGBOX_BIN" ]; then
+    "$GGBOX_BIN" version 2>/dev/null | awk '/version/{print $NF; exit}'
+  else
+    echo "未安装"
+  fi
+}
 update_kernel() {
   need_root || return
-  confirm "更新 sing-box 内核到最新版？" || return
+  local cur latest
+  cur="$(kernel_version)"
+  latest=$(curl -s --max-time 10 https://api.github.com/repos/SagerNet/sing-box/releases/latest \
+        | grep -m1 '"tag_name"' | cut -d'"' -f4)
+  msg "当前内核：$cur"
+  if [ -n "$latest" ]; then
+    msg "最新正式版：${latest#v}"
+    if [ "${latest#v}" = "$cur" ]; then ok "已是最新版，无需更新"; return; fi
+  else
+    warn "获取最新版失败（网络？），仍可尝试更新"
+  fi
+  confirm "更新 sing-box 内核 $cur → ${latest:-最新版}？" || return
   [ -x "$GGBOX_BIN" ] && cp -a "$GGBOX_BIN" "$GGBOX_BIN.bak"
   rm -f "$GGBOX_BIN"
   ensure_singbox || { mv "$GGBOX_BIN.bak" "$GGBOX_BIN" 2>/dev/null; err "更新失败，已恢复旧内核"; return; }
@@ -1665,7 +1683,7 @@ node_manage_menu() {
     msg "9. 一键免流 SNI（Jetpac/Red Bull）"
     msg "10. Argo 隧道开关"
     msg "11. 订阅 HTTP 开关"
-    msg "12. 更新内核"
+    msg "12. 更新内核【当前 $(kernel_version)】"
     msg "13. 卸载节点"
     msg "14. 端口跳跃（HY2/TUIC）"
     msg "15. 节点国旗"
