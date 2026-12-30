@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.7"
+VERSION="2.1.8"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -36,7 +36,7 @@ LW_SHORTCUT="${GG_LW_SHORTCUT:-/usr/local/bin/lw}"   # 老王快捷命令（复�
 SB_CANDIDATES="${GG_SB_PATHS:-/usr/bin/sb /usr/local/bin/sb $HOME/bin/sb $LW_DIR/sb.sh}"
 SERVICE="gg-singbox"
 SYSTEMD_DIR="${GG_SYSTEMD_DIR:-/etc/systemd/system}"  # systemd 单元目录（可覆盖，便于测试）
-CERT_CN="www.bing.com"                          # 自签证书域名默认值（hy2/tuic/anytls 用；免流切换后跟随 SNI 并持久化到 state.env）
+CERT_CN="www.microsoft.com"                          # 自签证书域名默认值（hy2/tuic/anytls 用；免流切换后跟随 SNI 并持久化到 state.env）
 
 # ---------- 基础工具 ----------
 if [ -t 1 ]; then
@@ -649,7 +649,7 @@ net_menu() {
 
 # ---------- 5/6. 节点（sing-box） ----------
 # state.env 保存全部节点参数，改端口/增删协议/SNI 切换都靠它重新生成配置与链接
-load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.bing.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; NODE_FLAG="${NODE_FLAG:-}"; ENABLE_SNELL="${ENABLE_SNELL:-0}"; }
+load_state() { [ -f "$STATE" ] && . "$STATE"; CERT_CN="${CERT_CN:-www.microsoft.com}"; HY2_HOP="${HY2_HOP:-}"; TUIC_HOP="${TUIC_HOP:-}"; NODE_FLAG="${NODE_FLAG:-}"; ENABLE_SNELL="${ENABLE_SNELL:-0}"; }
 save_state() {
   mkdir -p "$GGBOX_DIR"
   {
@@ -1194,24 +1194,24 @@ jetpac_sni() { # 一键免流 SNI 切换（Jetpac/Red Bull）：全协议同步 
   msg "链接与订阅自动重新生成（HY2 带证书指纹 pinSHA256），客户端记得更新订阅。"
   local c domain=""
   while :; do
-    msg "1. maps.google.com（回车默认）"
+    msg "1. maps.google.com"
     msg "2. api.whatsapp.com"
     msg "3. grab.com"
     msg "4. wa.me"
     msg "5. a-trust.at（Red Bull 实测免流）"
     msg "6. venus.web.telegram.org（Travelgoogoo 免流）"
-    msg "7. www.microsoft.com（恢复默认）"
+    msg "7. www.microsoft.com（恢复默认，回车）"
     msg "0. 返回"
     read -r -p "选择序号，或直接输入自定义域名: " c || return
     c=$(printf '%s' "$c" | tr 'A-Z' 'a-z' | tr -d ' ')
     case "$c" in
-      ""|1) domain="maps.google.com" ;;
+      1) domain="maps.google.com" ;;
       2) domain="api.whatsapp.com" ;;
       3) domain="grab.com" ;;
       4) domain="wa.me" ;;
       5) domain="a-trust.at" ;;
       6) domain="venus.web.telegram.org" ;;
-      7) domain="www.microsoft.com" ;;
+      ""|7) domain="www.microsoft.com" ;;
       0) return ;;
       *) domain="$c" ;;
     esac
