@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.0.9"
+VERSION="2.1.0"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1631,10 +1631,62 @@ hop_clear_range() { # 只删与某 UDP 范围重叠且指向本脚本主端口�
     done
   done
 }
+hop_foreign_ranges() { # 列出其他脚本的 UDP DNAT 范围（排除指向本脚本主端口的）
+  local cmd line dport target tport
+  for cmd in iptables ip6tables; do
+    has "$cmd" || continue
+    "$cmd" -t nat -S PREROUTING 2>/dev/null | grep -- '-j DNAT' | grep -- '-p udp' | while read -r line; do
+      dport=$(printf '%s' "$line" | sed -n 's/.*--dport \([0-9:]*\).*/\1/p')
+      target=$(printf '%s' "$line" | awk '{print $NF}'); tport="${target##*:}"
+      [ -n "$dport" ] || continue
+      [ "$tport" = "$PORT_HY2" ] || [ "$tport" = "$PORT_TUIC" ] && continue
+      printf '%s-%s\n' "${dport%%:*}" "${dport##*:}"
+    done
+  done | sort -u
+}
+hop_range_free() { # hop_range_free 起 止 —— 不与外来 DNAT 及另一协议跳跃重叠
+  local lo="$1" hi="$2" r rlo rhi
+  for r in $(hop_foreign_ranges) "${HY2_HOP:-}" "${TUIC_HOP:-}"; do
+    [ -n "$r" ] || continue
+    rlo="${r%%-*}"; rhi="${r##*-}"
+    [ "$lo" -le "$rhi" ] && [ "$rlo" -le "$hi" ] && return 1
+  done
+  return 0
+}
+hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范围挪到空闲段（保留宽度），三台机器同一问题一键自愈
+  load_state
+  local proto range lo hi width start cand changed=0
+  for proto in hy2 tuic; do
+    if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; else range="${TUIC_HOP:-}"; fi
+    [ -n "$range" ] || continue
+    lo="${range%%-*}"; hi="${range##*-}"; width=$((hi-lo))
+    # 先临时清空自身再判空闲，避免自己撞自己
+    if [ "$proto" = hy2 ]; then HY2_HOP=""; else TUIC_HOP=""; fi
+    if hop_range_free "$lo" "$hi"; then
+      if [ "$proto" = hy2 ]; then HY2_HOP="$range"; else TUIC_HOP="$range"; fi
+      continue
+    fi
+    cand=""
+    for start in 20000 21000 22000 23000 24000 25000 26000 27000 28000 29000 51000 52000 53000 54000 55000 56000 57000 58000 59000 60000; do
+      if hop_range_free "$start" $((start+width)); then cand="$start-$((start+width))"; break; fi
+    done
+    if [ -n "$cand" ]; then
+      warn "$proto 跳跃范围 $range 与其他脚本 DNAT 重叠，自动改到 $cand（云安全列表记得放行新 UDP 范围）"
+      if [ "$proto" = hy2 ]; then HY2_HOP="$cand"; else TUIC_HOP="$cand"; fi
+      changed=1
+    else
+      err "$proto 跳跃范围 $range 与其他脚本重叠且找不到空闲段，保持原样"
+      if [ "$proto" = hy2 ]; then HY2_HOP="$range"; else TUIC_HOP="$range"; fi
+    fi
+  done
+  [ "$changed" = 1 ] && { save_state; write_links; }
+  return 0
+}
 hop_apply_all() { # 按 state 重下发全部跳跃规则：先删指向主端口的旧规则再加，重复执行不堆积
   load_state
   has iptables || { err "未找到 iptables，端口跳跃无法下发（请先安装 iptables）"; return 1; }
   iptables -t nat -S PREROUTING >/dev/null 2>&1 || { err "iptables nat 表不可用（容器环境或权限不足），端口跳跃无法下发"; return 1; }
+  hop_resolve_conflicts; load_state
   local rc=0 proto range port
   for proto in hy2 tuic; do
     if [ "$proto" = hy2 ]; then range="${HY2_HOP:-}"; port="$PORT_HY2"; else range="${TUIC_HOP:-}"; port="$PORT_TUIC"; fi
