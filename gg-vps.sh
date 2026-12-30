@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.0"
+VERSION="2.1.1"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1851,7 +1851,7 @@ node_manage_menu() {
       1) show_links ;;
       2) need_root && systemctl start "$SERVICE" ;;
       3) need_root && systemctl stop "$SERVICE" ;;
-      4) need_root && systemctl restart "$SERVICE" && ok "已重启" ;;
+      4) need_root && load_state && systemctl restart "$SERVICE" && hop_apply_all && ok "已重启（跳跃规则已重下发/自愈）" ;;
       5) change_port ;; 6) toggle_extra anytls ;; 7) toggle_extra ss ;;
       8) toggle_extra socks ;; 9) jetpac_sni ;; 10) argo_toggle ;;
       11) sub_server_toggle ;; 12) update_kernel ;; 13) uninstall_nodes ;;
@@ -2323,7 +2323,7 @@ case "${1:-menu}" in
   info) sys_info ;;
   nodes) show_links ;;
   regen) load_state; [ -n "${UUID:-}" ] && write_links ;; # 隐藏：重新生成链接/订阅文件
-  restart) need_root && systemctl restart "$SERVICE" && ok "节点服务已重启" ;;
+  restart) need_root && load_state && systemctl restart "$SERVICE" && hop_apply_all && ok "节点服务已重启（跳跃规则已重下发/自愈）" ;;
   dd) dd_menu ;;
   yg) yg_menu ;;
   hop-apply) # 隐藏命令：gg-hop.service 开机重新下发端口跳跃规则
