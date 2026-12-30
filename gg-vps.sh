@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.4"
+VERSION="2.1.5"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1663,6 +1663,13 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
     [ "$width" -gt 2999 ] && width=2999   # 跳跃范围缩小到 3000 个端口（如 20000-22999），少占段、少冲突
     # 先临时清空自身再判空闲，避免自己撞自己
     if [ "$proto" = hy2 ]; then HY2_HOP=""; else TUIC_HOP=""; fi
+    local pref=20000; [ "$proto" = tuic ] && pref=30000
+    if [ "$lo" -ne "$pref" ] && hop_range_free "$pref" $((pref+width)); then
+      warn "$proto 跳跃范围 $range 改到优选段 $pref-$((pref+width))（云安全列表记得放行新 UDP 范围）"
+      range="$pref-$((pref+width))"; changed=1
+      if [ "$proto" = hy2 ]; then HY2_HOP="$range"; else TUIC_HOP="$range"; fi
+      continue
+    fi
     if hop_range_free "$lo" $((lo+width)); then
       if [ $((lo+width)) -ne "$hi" ]; then
         warn "$proto 跳跃范围 $range 缩小为 $lo-$((lo+width))"
@@ -1672,7 +1679,6 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
       continue
     fi
     cand=""
-    local pref=20000; [ "$proto" = tuic ] && pref=30000
     for start in $pref 20000 23000 26000 29000 30000 33000 36000 39000 42000 45000 48000 51000 54000 57000 60000 62000; do
       if hop_range_free "$start" $((start+width)); then cand="$start-$((start+width))"; break; fi
     done
