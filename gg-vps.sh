@@ -10,7 +10,7 @@
 # 甬哥五合一精装桶同为菜单壳集成：yonggekkk/sing-box-yg（GPL-3.0），感谢甬哥。
 set -u
 
-VERSION="2.1.3"
+VERSION="2.1.4"
 GGBOX_DIR="${GGBOX_DIR:-/etc/ggbox}"            # 节点目录（可环境变量覆盖，便于测试）
 GGBOX_BIN="${GGBOX_BIN:-$GGBOX_DIR/bin/sing-box}"
 CONF="$GGBOX_DIR/config.json"
@@ -1125,7 +1125,7 @@ build_nodes() {
   PORT_VMESS=$(ask_port "VMess-WS(TCP)" "$PORT_VMESS");      [ "$PORT_VMESS" = 0 ] && { msg "已取消搭建，未做修改"; return; }
   msg "SNI 当前：$SNI（一键免流可在节点管理里切，全协议同步）"
   ENABLE_ANYTLS=1; ENABLE_SS=1; ENABLE_SNELL=1   # 七协议默认全开
-  HY2_HOP="${HY2_HOP:-20000-22999}"; TUIC_HOP="${TUIC_HOP:-23000-25999}"   # 端口跳跃默认开启
+  HY2_HOP="${HY2_HOP:-20000-22999}"; TUIC_HOP="${TUIC_HOP:-30000-32999}"   # 端口跳跃默认开启
   PORT_SNELL="${PORT_SNELL:-$(rand_port)}"; SNELL_PSK="${SNELL_PSK:-$(rand_str 32)}"
   save_state
   apply_nodes || return
@@ -1672,7 +1672,8 @@ hop_resolve_conflicts() { # 与其他脚本跳跃重叠时自动把本脚本范�
       continue
     fi
     cand=""
-    for start in 20000 23000 26000 29000 32000 35000 38000 41000 44000 47000 50000 53000 56000 59000 62000; do
+    local pref=20000; [ "$proto" = tuic ] && pref=30000
+    for start in $pref 20000 23000 26000 29000 30000 33000 36000 39000 42000 45000 48000 51000 54000 57000 60000 62000; do
       if hop_range_free "$start" $((start+width)); then cand="$start-$((start+width))"; break; fi
     done
     if [ -n "$cand" ]; then
